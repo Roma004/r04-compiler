@@ -327,6 +327,17 @@ struct Call {
     std::string repr() const { return "call"; }
 };
 
+struct Macro {
+    AST_EXPR;
+    EDGE_NAMES(ARG0);
+
+    std::string name;
+
+    Macro(std::string_view sv) : name(sv) {}
+
+    std::string repr() const { return "#" + name; }
+};
+
 struct Break {
     AST_STMT;
     EDGE_NAMES();

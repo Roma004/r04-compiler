@@ -12,19 +12,39 @@ Directory contract (relative to --tests-dir):
     fail/semantic/  parse-only: 0,  full: != 0
     fail/syntax/    parse-only: != 0
     pass/syntax/    parse-only: 0  (full mode not asserted)
+    pass/compile/   the compiler generates a target program, that program is
+                    built, run, and must print the same text as the C reference
+                    implementation of the same algorithm
+
+A test from pass/compile/ is checked against a C program that implements the
+same algorithm, taken from
+
+    <--reference-dir>/<kind>/<category>/<name>.c
+
+i.e. the path of the test file relative to --tests-dir with the ".c"
+extension instead of ".lsp" and the --tests-dir part replaced by
+--reference-dir (which defaults to the "reference" directory next to
+--tests-dir).  The language has no i/o of its own, so a program reaches the
+target with the `#syscall` macro and prints its result itself (see the `putc`,
+`puts` and `puti` helpers of the test programs); the reference program prints
+the same text with `printf`.  The two programs are compared on their standard
+output and on the status they terminate with.
 
 Mode semantics:
 
-    full    runs every directory above.
-    syntax  runs only pass/syntax and fail/syntax (parse-only invocation).
-            Both semantic directories are skipped and counted as SKIP.
+    full     runs every directory above.
+    syntax   runs only pass/syntax and fail/syntax (parse-only invocation).
+             Both semantic directories and pass/compile are skipped.
+    compile  runs only pass/compile.
 
 Skipped files are not reported per-file unless --filter was given; they
 are still counted in the summary.
 
 Usage:
-    python3 run_tests.py --compiler PATH [--mode {syntax,full}]
+    python3 run_tests.py --compiler PATH [--mode {syntax,compile,full}]
                          [--timeout N] [--filter REGEX] [--tests-dir DIR]
+                         [--reference-dir DIR] [--cxx PATH] [--cc PATH]
+                         [--vm-include DIR] [--vm-linker-script FILE]
 """
 
 import argparse
@@ -44,9 +64,35 @@ EXIT_CONFIG_ERROR = 2
 VALID_LAYOUTS = {
     ("pass", "semantic"),
     ("pass", "syntax"),
+    ("pass", "compile"),
     ("fail", "semantic"),
     ("fail", "syntax"),
 }
+
+# Layout that is not checked by running the compiler alone.
+PROGRAM_LAYOUT = ("pass", "compile")
+
+# Flags the generated target program is built with. They mirror the ones
+# lib/vm/vm_program.cmake passes to the programs of the virtual machine: a
+# program carries the interpreter of the machine, so it is optimized for size
+# and stripped.
+TARGET_BUILD_FLAGS = [
+    "-std=gnu++20",
+    "-Os",
+    "-ffunction-sections",
+    "-fdata-sections",
+    "-Wl,--gc-sections",
+    "-Wl,-z,noseparate-code",
+    "-Wl,--build-id=none",
+    "-s",
+]
+
+# Flags the C reference implementation of a program is built with.
+REFERENCE_BUILD_FLAGS = ["-std=c11"]
+
+PROJECT_ROOT = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+)
 
 
 def build_arg_parser():
@@ -61,7 +107,7 @@ def build_arg_parser():
     )
     parser.add_argument(
         "--mode",
-        choices=("syntax", "full"),
+        choices=("syntax", "compile", "full"),
         default="full",
         help="which expectations to verify (default: full)",
     )
@@ -80,6 +126,32 @@ def build_arg_parser():
         "--tests-dir",
         default="tests/frontend/inputs",
         help="root directory of the test corpus (default: tests/frontend/inputs)",
+    )
+    parser.add_argument(
+        "--reference-dir",
+        default=None,
+        help="root of the C reference implementations "
+        "(default: <tests-dir>/../reference)",
+    )
+    parser.add_argument(
+        "--cxx",
+        default=os.environ.get("CXX") or "c++",
+        help="C++ compiler used to build the generated programs (default: $CXX or c++)",
+    )
+    parser.add_argument(
+        "--cc",
+        default=os.environ.get("CC") or "cc",
+        help="C compiler used to build the reference programs (default: $CC or cc)",
+    )
+    parser.add_argument(
+        "--vm-include",
+        default=os.path.join(PROJECT_ROOT, "lib", "vm", "include"),
+        help="include directory of the vm64_16 runtime",
+    )
+    parser.add_argument(
+        "--vm-linker-script",
+        default=os.path.join(PROJECT_ROOT, "lib", "vm", "linker", "linker.ld"),
+        help="linker script of the vm64_16 runtime",
     )
     return parser
 
@@ -100,6 +172,10 @@ def classify(parts):
 
 def invocations_for(mode, kind, category, compiler, source):
     """Return a list of (label, argv, expect_failure) or None to skip."""
+    if (kind, category) == PROGRAM_LAYOUT:
+        # these need a target program to be built and run, see program_test
+        return None
+
     parse_cmd = [compiler, PARSE_ONLY, source]
     full_cmd = [compiler, source]
 
@@ -189,13 +265,212 @@ def run_invocation(cmd, timeout, cwd):
     )
 
 
-def run_test(mode, kind, category, compiler, source, timeout):
+def run_stage(label, cmd, workdir, timeout):
+    """Run one build step of a program test, which has to succeed.
+
+    Returns (failure, blocks): `failure` is None when the step succeeded and
+    a ready to return (status, details, suffix, blocks) tuple otherwise.
+    """
+    outcome, payload, out, err = run_invocation(cmd, timeout, workdir)
+    blocks = [(label, out, err)]
+    if outcome == "timeout":
+        return (
+            "TIMEOUT",
+            [],
+            "  ({}, >{}s)".format(label, format_timeout(timeout)),
+            blocks,
+        ), blocks
+    if outcome == "error":
+        return (
+            "FAIL",
+            ["{}: could not run: {}".format(label, payload)],
+            "",
+            blocks,
+        ), blocks
+    if payload < 0:
+        return (
+            "CRASH",
+            [],
+            "  ({}, signal {})".format(label, signal_name(-payload)),
+            blocks,
+        ), blocks
+    if payload != 0:
+        return (
+            "FAIL",
+            ["{}: exited with {}".format(label, payload)],
+            "",
+            blocks,
+        ), blocks
+    return None, blocks
+
+
+def run_program(label, cmd, workdir, timeout):
+    """Run a program that reports its result on the standard output.
+
+    Returns (status, output, failure, blocks). Any exit status, including a
+    non-zero one, is a result; only a signal, a timeout or a failure to start
+    is an error.
+    """
+    outcome, payload, out, err = run_invocation(cmd, timeout, workdir)
+    blocks = [(label, out, err)]
+    if outcome == "timeout":
+        return (
+            None,
+            out,
+            (
+                "TIMEOUT",
+                [],
+                "  ({}, >{}s)".format(label, format_timeout(timeout)),
+                blocks,
+            ),
+            blocks,
+        )
+    if outcome == "error":
+        return (
+            None,
+            out,
+            ("FAIL", ["{}: could not run: {}".format(label, payload)], "", blocks),
+            blocks,
+        )
+    if payload < 0:
+        return (
+            None,
+            out,
+            (
+                "CRASH",
+                [],
+                "  ({}, signal {})".format(label, signal_name(-payload)),
+                blocks,
+            ),
+            blocks,
+        )
+    return payload, out, None, blocks
+
+
+def describe_output(label, text):
+    """Report program output so that a difference in whitespace stays visible."""
+    lines = ["{} ({} bytes):".format(label, len(text))]
+    for line in text.split("\n"):
+        lines.append("  " + repr(line))
+    return lines
+
+
+def reference_source(source, options):
+    """Path of the C reference implementation of a test program."""
+    rel = os.path.relpath(source, options["tests_dir"])
+    name = os.path.splitext(rel)[0] + ".c"
+    return os.path.normpath(os.path.join(options["reference_dir"], name))
+
+
+def program_test(compiler, source, options, timeout):
+    """Generate a target program, build it and compare it with its reference.
+
+    The generated program and the C reference implementation of the same
+    algorithm are both run; they pass the test when they print the same text and
+    terminate with the same status.
+
+    Returns (status, details, status_suffix, output_blocks), the same shape
+    as run_test.
+    """
+    reference = reference_source(source, options)
+    if not os.path.isfile(reference):
+        return "FAIL", ["missing C reference: {}".format(reference)], "", []
+
+    captured = []
+    try:
+        with tempfile.TemporaryDirectory(prefix="lsp-program-") as workdir:
+            target = os.path.join(workdir, "target.cpp")
+            program = os.path.join(workdir, "program")
+            reference_program = os.path.join(workdir, "reference")
+
+            stages = [
+                ("generate", [compiler, "--target", source, "-o", target]),
+                (
+                    "build",
+                    [
+                        options["cxx"],
+                        *TARGET_BUILD_FLAGS,
+                        "-I",
+                        options["vm_include"],
+                        target,
+                        "-Wl,-T,{}".format(options["vm_linker_script"]),
+                        "-o",
+                        program,
+                    ],
+                ),
+                (
+                    "reference",
+                    [
+                        options["cc"],
+                        *REFERENCE_BUILD_FLAGS,
+                        reference,
+                        "-o",
+                        reference_program,
+                    ],
+                ),
+            ]
+            for label, cmd in stages:
+                failure, blocks = run_stage(label, cmd, workdir, timeout)
+                captured += blocks
+                if failure is not None:
+                    return failure
+
+            expected_status, expected_output, failure, blocks = run_program(
+                "reference run", [reference_program], workdir, timeout
+            )
+            captured += blocks
+            if failure is not None:
+                return failure
+
+            actual_status, actual_output, failure, blocks = run_program(
+                "run", [program], workdir, timeout
+            )
+            captured += blocks
+            if failure is not None:
+                return failure
+    except Exception as exc:  # pragma: no cover - defensive
+        return (
+            "FAIL",
+            ["unexpected error: {}: {}".format(type(exc).__name__, exc)],
+            "",
+            [],
+        )
+
+    if actual_output != expected_output:
+        details = ["run: output differs"]
+        details += describe_output("expected", expected_output)
+        details += describe_output("actual", actual_output)
+        return "FAIL", details, "", captured
+
+    if actual_status != expected_status:
+        return (
+            "FAIL",
+            [
+                "run: expected status {}, got {}".format(
+                    expected_status, actual_status
+                )
+            ],
+            "",
+            captured,
+        )
+    return "PASS", [], "", []
+
+
+def run_test(mode, kind, category, compiler, source, timeout, options):
     """Run all invocations for one file.
 
     Returns (status, detail_lines, status_suffix, output_blocks), where
     output_blocks is a list of (label, stdout, stderr) captured from the
     invocation that caused the failure (empty on PASS/SKIP).
     """
+    if (kind, category) == PROGRAM_LAYOUT:
+        if mode == "syntax":
+            return "SKIP", [], "  (syntax mode)", []
+        return program_test(compiler, source, options, timeout)
+
+    if mode == "compile":
+        return "SKIP", [], "  (compile mode)", []
+
     specs = invocations_for(mode, kind, category, compiler, source)
     if specs is None:
         return "SKIP", [], "  (syntax mode)", []
@@ -300,6 +575,22 @@ def main(argv=None):
         )
         return EXIT_CONFIG_ERROR
 
+    if args.reference_dir is None:
+        reference_dir = os.path.join(os.path.dirname(tests_dir), "reference")
+    else:
+        reference_dir = os.path.abspath(os.path.expanduser(args.reference_dir))
+
+    options = {
+        "tests_dir": tests_dir,
+        "reference_dir": reference_dir,
+        "cxx": args.cxx,
+        "cc": args.cc,
+        "vm_include": os.path.abspath(os.path.expanduser(args.vm_include)),
+        "vm_linker_script": os.path.abspath(
+            os.path.expanduser(args.vm_linker_script)
+        ),
+    }
+
     pattern = None
     if args.filter is not None:
         try:
@@ -347,7 +638,7 @@ def main(argv=None):
         total += 1
 
         status, details, suffix, output_blocks = run_test(
-            args.mode, kind, category, compiler, source, args.timeout
+            args.mode, kind, category, compiler, source, args.timeout, options
         )
         counts[status] += 1
 

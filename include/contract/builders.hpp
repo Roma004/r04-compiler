@@ -1,0 +1,19 @@
+#pragma once
+
+#include "contract/hir/hir.hpp"
+#include "contract/lir/lir.hpp"
+#include "frontend/ast/ast.hpp"
+#include "frontend/parser/context.hpp"
+#include <memory>
+
+namespace contract {
+
+std::unique_ptr<frontend::parser::ParserContext>
+parse(const std::string &filename);
+
+std::unique_ptr<frontend::ast::Ast> make_ast(frontend::parser::ParserContext &);
+std::unique_ptr<hir::TranslationUnit> make_hir(const frontend::ast::Ast &);
+std::unique_ptr<lir::TranslationUnit>
+make_lir(const hir::TranslationUnit &unit);
+
+}; // namespace contract

@@ -4,9 +4,11 @@
 #include <utility>
 #include <variant>
 
-#include "frontend/ast/type_info.hpp"
+#include "contract/type_info.hpp"
 #include "frontend/ast/types.hpp"
 #include "frontend/parser/source_map.hpp"
+#include "tools/macro_template.hpp"
+#include "tools/optional.hpp"
 #include "tools/tree.hpp"
 
 namespace frontend::parser {
@@ -14,6 +16,10 @@ struct ParserContext;
 };
 
 namespace frontend::ast {
+
+using node_type = contract::object_type;
+using contract::type_info;
+using contract::TypeTable;
 
 struct node_t {
     template <typename T>
@@ -28,8 +34,15 @@ struct node_t {
 
     static node_t create_root() { return node_t({}, types::Root{}); }
 
-    template <typename T> T &get() { return std::get<T>(val); }
-    template <typename T> const T &get() const { return std::get<T>(val); }
+    template <typename T> T &get() {
+        DEBUG_ASSERT(is<T>());
+        return std::get<T>(val);
+    }
+
+    template <typename T> const T &get() const {
+        DEBUG_ASSERT(is<T>());
+        return std::get<T>(val);
+    }
 
     template <typename T> constexpr bool is() {
         return std::holds_alternative<T>(val);
@@ -61,6 +74,7 @@ struct node_t {
         types::ForStep,
         types::Return,
         types::Call,
+        types::Macro,
         types::Block,
         types::Break,
         types::Ptr,
@@ -73,7 +87,8 @@ struct node_t {
         types::Get>
         val;
     parser::SourceLocation loc = {};
-    std::optional<node_type> type;
+    helpers::optional<node_type> type;
+    node_t *declaration = nullptr;
 };
 
 struct edge_t {

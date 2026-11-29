@@ -1,5 +1,4 @@
 #include "frontend/ast/types.hpp"
-#include <cassert>
 #include <cstdint>
 #include <stdexcept>
 
@@ -56,7 +55,7 @@ Literal from_char(std::string_view sv) {
     char value;
     if (sv.size() >= 2 && sv.front() == '\'' && sv.back() == '\'')
         sv = sv.substr(1, sv.size() - 2);
-    assert(!sv.empty());
+    DEBUG_ASSERT(!sv.empty());
     if (sv[0] == '\\') {
         sv.remove_prefix(1);
         value = decode_escape(sv);
@@ -225,7 +224,7 @@ Literal Literal::apply(std::string_view op, const Literal &other) const {
     else APPLY(^,  int)  else APPLY(&,  int)  else APPLY(<<, int)
     else APPLY(>>, int)  else APPLY(+,  int)  else APPLY(-,  int)
     else APPLY(*,  int)  else APPLY(/,  int)  else APPLY(%,  int)
-    assert("Got invalid operation" == 0);
+    DEBUG_ASSERT(false && "Got invalid operation");
     // clang-format on
 }
 
@@ -247,7 +246,7 @@ Literal Literal::apply(std::string_view op) const {
 
     // clang-format off
     APPLY(-, int) else APPLY(~, int) else APPLY(!, bool)
-    assert("Got invalid operation" == 0);
+    DEBUG_ASSERT(false && "Got invalid operation");
     // clang-format on
 }
 #undef APPLY
