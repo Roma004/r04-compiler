@@ -141,8 +141,8 @@ class orgraph_t {
 
     /**
      * @brief [DEBUG] Check, that graph is not broken
-     * @throws std::runtime_error if something went wrong and graph became
-     *                            nvalid somehow
+     * @throws helpers::assertion_error if something went wrong and graph
+     *                                  became invalid somehow
      */
     void assert_integrity() const;
 
@@ -712,69 +712,63 @@ GRAPH_TEMPLATE void GRAPH::assert_integrity() const {
     for (auto &n : nodes_list) {
         for (auto &e : n.forward_edges()) {
             uintptr_t key = (uintptr_t)&*e;
-            if (check_map.find(key) == check_map.end())
-                throw std::runtime_error(
-                    std::format("{} has unregistered forward edge", n)
-                );
-            if (check_map[key].source != nullptr)
-                throw std::runtime_error(
-                    std::format(
-                        "{} is forward for both {} and {}",
-                        *e,
-                        n,
-                        *check_map[key].source
-                    )
-                );
+            DEBUG_ASSERT_FORMAT(
+                check_map.find(key) != check_map.end(),
+                "{} has unregistered forward edge",
+                n
+            );
+            DEBUG_ASSERT_FORMAT(
+                check_map[key].source == nullptr,
+                "{} is forward for both {} and {}",
+                *e,
+                n,
+                *check_map[key].source
+            );
             check_map[key].source = &n;
         }
         for (auto &e : n.backward_edges()) {
             uintptr_t key = (uintptr_t)&*e;
-            if (check_map.find(key) == check_map.end())
-                throw std::runtime_error(
-                    std::format("{} has unregistered backward edge", n)
-                );
-            if (check_map[key].target != nullptr)
-                throw std::runtime_error(
-                    std::format(
-                        "{} is backward for both {} and {}",
-                        *e,
-                        n,
-                        *check_map[key].target
-                    )
-                );
+            DEBUG_ASSERT_FORMAT(
+                check_map.find(key) != check_map.end(),
+                "{} has unregistered backward edge",
+                n
+            );
+            DEBUG_ASSERT_FORMAT(
+                check_map[key].target == nullptr,
+                "{} is backward for both {} and {}",
+                *e,
+                n,
+                *check_map[key].target
+            );
             check_map[key].target = &n;
         }
     }
 
     for (auto &&[key, row] : check_map) {
-        if (row.target == nullptr)
-            throw std::runtime_error(
-                std::format(
-                    "{} is not present in any of backward lists", *row.e
-                )
-            );
-        if (row.source == nullptr)
-            throw std::runtime_error(
-                std::format("{} is not present in any of forward lists", *row.e)
-            );
-        if (&*row.e->target() != row.target)
-            throw std::runtime_error(
-                std::format(
-                    "target of {} is {}, however it is backward of {}",
-                    *row.e,
-                    *row.e->target(),
-                    *row.target
-                )
-            );
-        if (&*row.e->source() != row.source)
-            throw std::runtime_error(
-                std::format(
-                    "source of {} is {}, however it is forward of {}",
-                    *row.e,
-                    *row.e->source(),
-                    *row.source
-                )
-            );
+        DEBUG_ASSERT_FORMAT(
+            row.target != nullptr,
+            "{} is not present in any of backward lists",
+            *row.e
+        );
+        DEBUG_ASSERT_FORMAT(
+            row.source != nullptr,
+            "{} is not present in any of forward lists",
+            *row.e
+        );
+        DEBUG_ASSERT_FORMAT(
+            &*row.e->target() == row.target,
+            "target of {} is {}, however it is backward of {}",
+            *row.e,
+            *row.e->target(),
+            *row.target
+        );
+        DEBUG_ASSERT_FORMAT(
+            &*row.e->source() == row.source,
+            "source of {} is {}, however it is forward of {}",
+            *row.e,
+            *row.e->source(),
+            *row.source
+        );
     }
 }
 

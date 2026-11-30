@@ -1,10 +1,18 @@
 #pragma once
 
+#ifdef NDEBUG
+#define DEBUG_MODE false
+#else
+#define DEBUG_MODE true
+#endif
+
 #include <concepts>
 #include <format>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#include <cpptrace/cpptrace.hpp>
 
 #define HAS_NOEXCEPT_COPY(T)    std::is_nothrow_copy_constructible_v<T>
 #define HAS_NOEXCEPT_MOVE(T)    std::is_nothrow_move_constructible_v<T>
@@ -79,7 +87,38 @@
 #define FOR_EACH_CALL(fn, ...) \
     CAT(FC_, NARG(__VA_ARGS__))(fn, __VA_ARGS__)
 
+
+#ifdef NDEBUG
+    #define DEBUG_ASSERT(cond) ((void)0)
+    #define DEBUG_ASSERT_MSG(cond, msg) ((void)0)
+#else
+    #define DEBUG_ASSERT(cond) \
+        do { \
+            if (!(cond)) { \
+                throw helpers::assertion_error( \
+                    std::string("Assertion failed: ") + #cond \
+                ); \
+            } \
+        } while (false)
+    #define DEBUG_ASSERT_FORMAT(cond, msg, ...) \
+        do { \
+            if (!(cond)) { \
+                throw helpers::assertion_error( \
+                    std::string("Assertion failed: ") + #cond \
+                    + " with message: " + std::format(msg, __VA_ARGS__) \
+                ); \
+            } \
+        } while (false)
+#endif
+
 namespace helpers {
+
+class assertion_error : public cpptrace::logic_error {
+public:
+    explicit assertion_error(const std::string& msg)
+        : cpptrace::logic_error(const_cast<std::string &&>(msg)) {}
+};
+
 using std::to_string;
 
 template <typename T>

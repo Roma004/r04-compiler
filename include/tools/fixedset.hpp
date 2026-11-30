@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <new>
@@ -43,7 +42,7 @@ template <typename T, size_t blk_size = 64> class fixedset {
 
         bool operator==(const iterator_content &) const noexcept;
         value_type &get() noexcept;
-        void next() noexcept;
+        void next() noexcept(!DEBUG_MODE);
 
         fixedset<T, blk_size> *parent;
         light_iterator it;
@@ -131,8 +130,8 @@ template <typename T, size_t blk_size = 64> class fixedset {
     const_iterator end() const noexcept;
 
     /** @brief Returns an iterator to the slot at index `idx` */
-    iterator iter_at(size_t idx) noexcept;
-    const_iterator iter_at(size_t idx) const noexcept;
+    iterator iter_at(size_t idx) noexcept(!DEBUG_MODE);
+    const_iterator iter_at(size_t idx) const noexcept(!DEBUG_MODE);
 
     bool is_valid(const_iterator) const noexcept;
 
@@ -150,8 +149,8 @@ template <typename T, size_t blk_size = 64> class fixedset {
     map_t map{0};
 };
 
-#define FIXEDSET_TEMPLATE           template <typename T, size_t blk_size>
-#define FIXEDSET                    fixedset<T, blk_size>
+#define FIXEDSET_TEMPLATE template <typename T, size_t blk_size>
+#define FIXEDSET          fixedset<T, blk_size>
 
 // ---------------------------------------------------------------------------
 // iterator implementation
@@ -165,8 +164,8 @@ bool FIXEDSET::iterator_content::operator==(
 }
 
 FIXEDSET_TEMPLATE
-void FIXEDSET::iterator_content::next() noexcept {
-    assert(parent != nullptr);
+void FIXEDSET::iterator_content::next() noexcept(!DEBUG_MODE) {
+    DEBUG_ASSERT(parent != nullptr);
     it = parent->next_iterator(it);
 }
 
@@ -352,16 +351,18 @@ FIXEDSET::next_iterator(light_iterator it) noexcept {
 }
 
 FIXEDSET_TEMPLATE
-typename FIXEDSET::iterator FIXEDSET::iter_at(size_t idx) noexcept {
-    assert(idx < blk_size);
+typename FIXEDSET::iterator
+FIXEDSET::iter_at(size_t idx) noexcept(!DEBUG_MODE) {
+    DEBUG_ASSERT(idx < blk_size);
     return iterator(
         {this, std::launder(reinterpret_cast<light_iterator>(&block[idx]))}
     );
 }
 
 FIXEDSET_TEMPLATE
-typename FIXEDSET::const_iterator FIXEDSET::iter_at(size_t idx) const noexcept {
-    assert(idx < blk_size);
+typename FIXEDSET::const_iterator
+FIXEDSET::iter_at(size_t idx) const noexcept(!DEBUG_MODE) {
+    DEBUG_ASSERT(idx < blk_size);
     block_t &blk = const_cast<block_t &>(block);
     return const_iterator(
         {const_cast<fixedset<T, blk_size> *>(this),
