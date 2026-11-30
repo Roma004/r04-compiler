@@ -112,10 +112,38 @@ DECL_KEYWORD(nullptr);
 DECL_KEYWORD(sizeof);
 
 DECL_SIGN_ASSOC(assign, "=", prior::ASSIGN, rtol);
-DECL_SIGN_ASSOC(deref, "*", prior::DEREF, ltor);
-DECL_SIGN_ASSOC(addr, "&", prior::DEREF, ltor);
+DECL_SIGN_ASSOC(deref, "*", prior::MATH1, ltor);
+DECL_SIGN_ASSOC(addr, "&", prior::BAND, ltor);
 DECL_SIGN_ASSOC(edge, "->", prior::EDGE, ltor);
 DECL_SIGN_ASSOC(dot, ".", prior::EDGE, ltor);
+
+DECL_SIGN_ASSOC(lor, "||", prior::LOR, ltor);
+DECL_SIGN_ASSOC(land, "&&", prior::LAND, ltor);
+DECL_SIGN_ASSOC(bor, "|", prior::BOR, ltor);
+DECL_SIGN_ASSOC(bxor, "^", prior::BXOR, ltor);
+DECL_SIGN_ASSOC(eq, "==", prior::EQ, ltor);
+DECL_SIGN_ASSOC(neq, "!=", prior::EQ, ltor);
+DECL_SIGN_ASSOC(lt, "<", prior::CMP, ltor);
+DECL_SIGN_ASSOC(gt, ">", prior::CMP, ltor);
+DECL_SIGN_ASSOC(le, "<=", prior::CMP, ltor);
+DECL_SIGN_ASSOC(ge, ">=", prior::CMP, ltor);
+DECL_SIGN_ASSOC(shl, "<<", prior::SHIFT, ltor);
+DECL_SIGN_ASSOC(shr, ">>", prior::SHIFT, ltor);
+DECL_SIGN_ASSOC(add, "+", prior::MATH0, ltor);
+DECL_SIGN_ASSOC(sub, "-", prior::MATH0, ltor);
+DECL_SIGN_ASSOC(div, "/", prior::MATH1, ltor);
+DECL_SIGN_ASSOC(mod, "%", prior::MATH1, ltor);
+
+DECL_SIGN_ASSOC(bor_assign, "|=", prior::ASSIGN, rtol);
+DECL_SIGN_ASSOC(bxor_assign, "^=", prior::ASSIGN, rtol);
+DECL_SIGN_ASSOC(band_assign, "&=", prior::ASSIGN, rtol);
+DECL_SIGN_ASSOC(shr_assign, ">>=", prior::ASSIGN, rtol);
+DECL_SIGN_ASSOC(shl_assign, "<<=", prior::ASSIGN, rtol);
+DECL_SIGN_ASSOC(add_assign, "+=", prior::ASSIGN, rtol);
+DECL_SIGN_ASSOC(sub_assign, "-=", prior::ASSIGN, rtol);
+DECL_SIGN_ASSOC(mul_assign, "*=", prior::ASSIGN, rtol);
+DECL_SIGN_ASSOC(div_assign, "/=", prior::ASSIGN, rtol);
+DECL_SIGN_ASSOC(mod_assign, "%=", prior::ASSIGN, rtol);
 
 }; // namespace term
 
@@ -158,9 +186,9 @@ terms(
     term::type_id,
     term::id,
     SIGNS(assign, deref, addr, edge, dot),
-    "||", "&&", "|", "^", "&", "==", "!=", "<", ">", "<=", ">=", ">>", "<<",
-    "+", "-", "*", "/", "%", "~", "!", "|=", "^=", "&=", ">>=", "<<=", "+=",
-    "-=", "*=", "/=", "%=",
+    SIGNS(lor, land, bor, bxor, eq, neq, lt, gt, le, ge, shl, shr, add, sub, div, mod),
+    SIGNS(bor_assign, bxor_assign, band_assign, shr_assign, shl_assign, add_assign, sub_assign, mul_assign, div_assign, mod_assign),
+    "~", "!",
     '(', ')', "[", ']', "{", '}', ';', ',', '#'
 ),
 nterms(
