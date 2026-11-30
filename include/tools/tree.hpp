@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tools/macro_template.hpp"
 #include <stdexcept>
 #include <unordered_map>
 
@@ -29,8 +30,8 @@ class tree_t : public orgraph_t<node_data, edge_data> {
 
     /**
      * @brief [DEBUG] Check, wether tree is not broken
-     * @throws std::runtime_error if something went wrong and tree became
-     *                            nvalid somehow
+     * @throws helpers::assertion_error if something went wrong and tree
+     *                                  became invalid somehow
      */
     void assert_integrity() const;
 
@@ -89,11 +90,11 @@ void TREE::assert_integrity() const {
 
     const_cast<TREE *>(this)->template traverse<graph::DFS, graph::FORWARD>(
         root, [](node_iter n1, edge_iter e, node_iter n2, bool is_visited) {
-            if (is_visited) {
-                throw std::runtime_error(
-                    std::format("Cycle detected: {} visited twice", *n2)
-                );
-            }
+            // the node is reached the second time, so the tree has a cycle or
+            // two branches merged into a single node
+            DEBUG_ASSERT_FORMAT(
+                !is_visited, "Cycle detected: {} visited twice", *n2
+            );
             return true;
         }
     );
