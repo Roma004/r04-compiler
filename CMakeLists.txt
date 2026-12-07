@@ -135,7 +135,7 @@ set(TARGET_PROGRAMS_DIR
     ${PROJECT_SOURCE_DIR}/tests/frontend/inputs/pass/compile)
 set(TARGET_PROGRAM_BUILD_DIR ${CMAKE_BINARY_DIR}/targets)
 
-file(GLOB TARGET_PROGRAMS CONFIGURE_DEPENDS "${TARGET_PROGRAMS_DIR}/*.lsp" ${COMPILER})
+file(GLOB TARGET_PROGRAMS CONFIGURE_DEPENDS "${TARGET_PROGRAMS_DIR}/*.r04" ${COMPILER})
 
 set(TARGET_PROGRAM_TARGETS "")
 foreach(source IN LISTS TARGET_PROGRAMS)
@@ -152,7 +152,7 @@ foreach(source IN LISTS TARGET_PROGRAMS)
         COMMAND $<TARGET_FILE:${COMPILER}> --target ${source} -o ${generated}
         DEPENDS ${COMPILER} ${source}
         WORKING_DIRECTORY ${work_dir}
-        COMMENT "generating a target program from ${name}.lsp"
+        COMMENT "generating a target program from ${name}.r04"
         VERBATIM
     )
 

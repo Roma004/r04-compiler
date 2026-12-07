@@ -126,7 +126,7 @@ OPERATION(Branch, "br\t {} ? {} : {}",
     HIR_LABEL(true_label),
     HIR_LABEL(false_label)
 );
-OPERATION(Label, ">>> {}:",
+OPERATION(Label, "{}:",
     HIR_LABEL(label)
 );
 OPERATION(Jump,  "jmp\t {}",

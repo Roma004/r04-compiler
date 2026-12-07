@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <cstdlib>
 #include <format>
 #include <fstream>
@@ -148,8 +149,25 @@ void write_ast(frontend::ast::Ast &ast, const std::string &filename) {
 void write_hir(
     contract::hir::TranslationUnit &unit, const std::string &filename
 ) {
+    using namespace contract::hir;
     std::fstream fout;
     fout.open(filename, std::ios_base::out);
+    for (auto &c : unit.content) {
+        if (auto *cst = std::get_if<Constant>(&c)) {
+            fout << "  c" << cst->id << " = ";
+            if (auto *i = std::get_if<uint64_t>(&cst->value)) {
+                fout << *i;
+            } else if (auto *i = std::get_if<std::string>(&cst->value)) {
+                fout << "\"" << *i << "\"";
+            } else if (
+                auto *i = std::get_if<Constant::GlobalAddr>(&cst->value)
+            ) {
+                fout << "ptr to " << i->global.strkind(i->global.kind)
+                     << i->global.id;
+            }
+            fout << std::endl;
+        }
+    }
     for (auto &func : unit.functions) fout << func.repr() << std::endl;
     fout.close();
 }

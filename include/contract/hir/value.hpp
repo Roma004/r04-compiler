@@ -33,16 +33,17 @@ struct Value {
         return id == other.id;
     }
 
+    static std::string strkind(Kind kind) {
+        switch (kind) {
+        case Kind::constant: return "constant";
+        case Kind::label: return "label";
+        case Kind::function: return "function";
+        case Kind::object: return "object";
+        default: return std::format("<invalid kind {}>", (uint8_t)kind);
+        }
+    };
+
     void check_is(Kind k, std::string_view top_msg) const {
-        static auto strkind = [](Kind kind) -> std::string {
-            switch (kind) {
-            case Kind::constant: return "constant";
-            case Kind::label: return "label";
-            case Kind::function: return "function";
-            case Kind::object: return "object";
-            default: return std::format("<invalid kind {}>", (uint8_t)kind);
-            }
-        };
         DEBUG_ASSERT_FORMAT(
             k == kind,
             "{} expexted {}-value, got {}-value",
