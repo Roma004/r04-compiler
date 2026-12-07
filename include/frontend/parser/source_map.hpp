@@ -6,8 +6,6 @@
 #include <string_view>
 #include <vector>
 
-#include "tools/tree.hpp"
-
 namespace frontend::parser {
 
 struct SourceLocation {

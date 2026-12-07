@@ -1,0 +1,51 @@
+// Purpose: Globals initialized with constant expressions and list initializers.
+
+#include("stdlib/printf.r04")
+
+int32_t g_zero;
+int32_t g_literal = 7;
+int32_t g_expr = 2 * 3 + 1;
+int32_t g_negative = 0 - 5;
+uint32_t g_hex = 0x1Fu;
+uint64_t g_size = sizeof(int32_t);
+const int32_t g_limit = 100;
+
+int32_t [3] g_arr = [10, 20, 30];
+int32_t [4] g_partial = [1, 2];
+int32_t [2][3] g_grid = [[1, 2], [3, 4], [5, 6]];
+
+struct pair_t {
+    int32_t left;
+    int32_t right;
+};
+
+pair_t g_pair = [4, 5];
+pair_t g_partial_pair = [9];
+
+int32_t main() {
+    printf("zero = %d\n", (uint64_t)g_zero);
+    printf("literal = %d\n", (uint64_t)g_literal);
+    printf("expr = %d\n", (uint64_t)g_expr);
+    printf("negative = %d\n", (uint64_t)g_negative);
+    printf("hex = %d\n", (uint64_t)g_hex);
+    printf("size = %d\n", (uint64_t)g_size);
+    printf("limit = %d\n", (uint64_t)g_limit);
+    printf("arr[0] = %d\n", (uint64_t)g_arr[0]);
+    printf("arr[1] = %d\n", (uint64_t)g_arr[1]);
+    printf("arr[2] = %d\n", (uint64_t)g_arr[2]);
+    printf("partial[0] = %d\n", (uint64_t)g_partial[0]);
+    printf("partial[1] = %d\n", (uint64_t)g_partial[1]);
+    printf("partial[2] = %d\n", (uint64_t)g_partial[2]);
+    printf("partial[3] = %d\n", (uint64_t)g_partial[3]);
+    printf("grid[0][0] = %d\n", (uint64_t)g_grid[0][0]);
+    printf("grid[0][1] = %d\n", (uint64_t)g_grid[0][1]);
+    printf("grid[1][0] = %d\n", (uint64_t)g_grid[1][0]);
+    printf("grid[1][1] = %d\n", (uint64_t)g_grid[1][1]);
+    printf("grid[2][0] = %d\n", (uint64_t)g_grid[2][0]);
+    printf("grid[2][1] = %d\n", (uint64_t)g_grid[2][1]);
+    printf("pair.left = %d\n", (uint64_t)g_pair.left);
+    printf("pair.right = %d\n", (uint64_t)g_pair.right);
+    printf("partial pair.left = %d\n", (uint64_t)g_partial_pair.left);
+    printf("partial pair.right = %d\n", (uint64_t)g_partial_pair.right);
+    return 0;
+}

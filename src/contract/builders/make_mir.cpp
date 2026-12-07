@@ -193,15 +193,17 @@ void UnitContext::build() {
     // map every value that resides in the global scope
     for (const auto &[name, val] : hir_unit.globals) {
         if (!hir_unit.value_is<hir::Object>(val)) continue;
-        const size_t size = hir_unit.value_type(val).size_of(types);
+        const hir::Object &obj = hir_unit.get<hir::Object>(val);
+        const size_t size = obj.type.size_of(types);
 
-        // TODO: the right side of a global initializer is not lowered yet, so
-        // every global object is zero-initialized for now.
-        const auto addr = mir_unit.add_symbol<mir::GlobalObject>(
-            {.name = name,
-             .size = (unsigned)size,
-             .initializer = std::monostate{}}
-        );
+        mir::GlobalObject global{
+            .name = name,
+            .size = (unsigned)size,
+        };
+        if (!obj.initializer.empty()) global.initializer = obj.initializer;
+
+        const auto addr =
+            mir_unit.add_symbol<mir::GlobalObject>(std::move(global));
         globals.insert_value(val, mir::Imm::of_symbol(addr));
     }
 

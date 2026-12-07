@@ -5,7 +5,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -19,6 +18,10 @@ namespace contract::hir {
 struct Object {
     object_type type;
     unsigned id = 0;
+
+    // Constant bytes a global object is initialized with. Empty when the
+    // object has no initializer and is zero-initialized.
+    std::vector<uint8_t> initializer;
 
     constexpr static const Value::Kind obj_kind = Value::Kind::object;
 };

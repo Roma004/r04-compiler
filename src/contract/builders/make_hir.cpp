@@ -58,6 +58,140 @@ inline Ast::node_iter get_node(Ast::node_iter n, int data) {
     return get_edge(n, data)->target();
 }
 
+// The value of a constant expression of the AST. The semantic analysis has
+// already accepted the expression, so applying its operators cannot fail here.
+types::Literal eval_const_expr(node_iter n, const TypeTable &tb) {
+    const auto &data = n->get_data();
+
+    if (data.is<types::Literal>()) return data.get<types::Literal>();
+
+    if (data.is<types::UnaryOp>()) {
+        const auto &op = data.get<types::UnaryOp>();
+        return eval_const_expr(get_node(n, types::UnaryOp::ARG), tb)
+            .apply(op.op);
+    }
+
+    if (data.is<types::BinaryOp>()) {
+        const auto &op = data.get<types::BinaryOp>();
+        types::Literal lhs =
+            eval_const_expr(get_node(n, types::BinaryOp::LEFT), tb);
+        types::Literal rhs =
+            eval_const_expr(get_node(n, types::BinaryOp::RIGHT), tb);
+        return lhs.apply(op.op, rhs);
+    }
+
+    if (data.is<types::Cast>()) {
+        types::Literal value =
+            eval_const_expr(get_node(n, types::Cast::VALUE), tb);
+        DEBUG_ASSERT(data.type);
+        const type_info &target = tb.get(data.type->type_id);
+        return types::Literal(
+            types::Literal::convert_to(
+                value.value,
+                value.size,
+                value.is_signed,
+                (uint8_t)target.size,
+                target.is_signed
+            ),
+            (uint8_t)target.size,
+            target.is_signed
+        );
+    }
+
+    if (data.is<types::SizeOf>()) {
+        node_iter of = get_node(n, types::SizeOf::OF);
+        DEBUG_ASSERT(of->get_data().type);
+        return types::Literal(of->get_data().type->size_of(tb), 8, false);
+    }
+
+    DEBUG_ASSERT_FORMAT(
+        false, "not a constant expression: '{}'", data.repr(tb)
+    );
+    return types::Literal(0, 8, false);
+}
+
+// Writes a scalar constant expression into the destination bytes, converting
+// it to the destination type first.
+void store_scalar(
+    std::vector<uint8_t> &bytes,
+    std::size_t offset,
+    const object_type &type,
+    node_iter expr,
+    const TypeTable &tb
+) {
+    DEBUG_ASSERT(!type.is_aggregate(tb));
+
+    const std::size_t size = type.size_of(tb);
+    const bool is_signed =
+        type.is_integer(tb) ? tb.get(type.type_id).is_signed : false;
+
+    const types::Literal value =
+        eval_const_expr(expr, tb).convert_to((uint8_t)size, is_signed);
+
+    for (std::size_t i = 0; i < size; ++i)
+        bytes[offset + i] = (uint8_t)(value.value >> (8 * i));
+}
+
+void write_initializer(
+    std::vector<uint8_t> &bytes,
+    std::size_t offset,
+    const object_type &type,
+    node_iter init,
+    const TypeTable &tb
+);
+
+void write_element(
+    std::vector<uint8_t> &bytes,
+    std::size_t offset,
+    const object_type &type,
+    node_iter elem,
+    const TypeTable &tb
+) {
+    if (elem->get_data().is<types::Initializer>())
+        write_initializer(bytes, offset, type, elem, tb);
+    else store_scalar(bytes, offset, type, elem, tb);
+}
+
+// Lays a list initializer into the bytes of its destination. The elements with
+// no initializer are left zero-filled.
+void write_initializer(
+    std::vector<uint8_t> &bytes,
+    std::size_t offset,
+    const object_type &type,
+    node_iter init,
+    const TypeTable &tb
+) {
+    DEBUG_ASSERT(init->get_data().is<types::Initializer>());
+
+    if (type.is_array(tb)) {
+        const object_type elem_type = type.pointee_type(tb);
+        const std::size_t elem_size = elem_type.size_of(tb);
+        const std::size_t count = type.mods.back().count;
+
+        std::size_t i = 0;
+        for (auto e : init->forward_edges()) {
+            DEBUG_ASSERT(i < count);
+            write_element(
+                bytes, offset + i * elem_size, elem_type, e->target(), tb
+            );
+            i += 1;
+        }
+        return;
+    }
+
+    DEBUG_ASSERT(type.is_struct(tb));
+    const auto &fields = tb.get(type.type_id).fields;
+
+    std::size_t i = 0;
+    for (auto e : init->forward_edges()) {
+        DEBUG_ASSERT(i < fields.size());
+        write_element(
+            bytes, offset + fields[i].offset, fields[i].type, e->target(), tb
+        );
+        i += 1;
+    }
+}
+
 struct context {
     using node = Ast::node_iter;
     using edge = Ast::edge_iter;
@@ -109,7 +243,7 @@ struct context {
     void insert_binop(std::string_view op, Value dst, Value lhs, Value rhs);
 
     void build(const Ast &ast);
-    void lower_global_declare(node n);
+    Value lower_global_declare(node n);
     void lower_global_init(node n);
     void lower_function(node n);
     void lower_stmt(node n);
@@ -239,16 +373,30 @@ Value context::make_cast(const object_type &type, Value val) {
     return res;
 }
 
-void context::lower_global_declare(node n) {
+Value context::lower_global_declare(node n) {
     const auto &data = n->get_data();
     auto &decl = data.get<types::Declare>();
     DEBUG_ASSERT(data.type);
-    map_id(n, make_object(*data.type, decl.name));
+    Value obj = make_object(*data.type, decl.name);
+    map_id(n, obj);
+    return obj;
 }
 
 void context::lower_global_init(node n) {
-    lower_global_declare(get_node(n, types::Assign::LEFT));
-    // TODO: lower right side of global initialize
+    node decl = get_node(n, types::Assign::LEFT);
+    Value obj = lower_global_declare(decl);
+
+    const object_type &type = decl->get_data().type.value();
+    node init = get_node(n, types::Assign::RIGHT);
+
+    // A global is initialized with a constant expression, so the right side is
+    // evaluated here and stored in the object as its initial bytes.
+    std::vector<uint8_t> bytes(type.size_of(types), 0);
+    if (init->get_data().is<types::Initializer>())
+        write_initializer(bytes, 0, type, init, types);
+    else store_scalar(bytes, 0, type, init, types);
+
+    unit.get<hir::Object>(obj).initializer = std::move(bytes);
 }
 
 void context::lower_function(node n) {
