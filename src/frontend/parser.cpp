@@ -156,7 +156,7 @@ terms(
     "||", "&&", "|", "^", "&", "==", "!=", "<", ">", "<=", ">=", ">>", "<<",
     "+", "-", "*", "/", "%", "~", "!", "|=", "^=", "&=", ">>=", "<<=", "+=",
     "-=", "*=", "/=", "%=",
-    '(', ')', "[", ']', "{", '}', ';', ','
+    '(', ')', "[", ']', "{", '}', ';', ',', '#'
 ),
 nterms(
     program, global_stmt, expr, type_spec, decl, decl_list, decl_list_ne,
@@ -274,6 +274,7 @@ rules(
      * - any binary operation between expressions
      * - any unary operation to the expressions
      * - call of the function
+     * - call of a macro
      * - expression inside parenthness
      */
     expr(expr1)                              >= _e1,
@@ -291,7 +292,8 @@ rules(
     expr1(expr1, SGN(dot), term::id)        >>= make_dot_member,
     expr1(expr1, SGN(edge), term::id)       >>= make_edge_member,
     expr1('(', expr, ')')                    >= _e2,
-    expr1(expr1, '(', call_args, ')')       >>= make_call,
+    expr1(expr1, '(', call_args, ')')         >>= make_call,
+    expr1('#', term::id, '(', call_args, ')') >>= make_macro,
     expr1("[", expr_list, ']')              >>= make_initializer,
     expr1("-", expr1)[term::prior::UNARY]   >>= make_unary_op,
     expr1("~", expr1)[term::prior::UNARY]   >>= make_unary_op,

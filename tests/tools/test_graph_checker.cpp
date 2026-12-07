@@ -89,54 +89,54 @@ TEST_CASE("graph checker rejects ill-formed edge", "[graph][checker]") {
     SECTION("edge is present in lists of two nodes") {
         SECTION("in forward list") {
             c->forward_list.push_back(e);
-            REQUIRE_THROWS_AS(g.assert_integrity(), std::runtime_error);
+            REQUIRE_THROWS_AS(g.assert_integrity(), helpers::assertion_error);
         }
         SECTION("in backward list") {
             c->backward_list.push_back(e);
-            REQUIRE_THROWS_AS(g.assert_integrity(), std::runtime_error);
+            REQUIRE_THROWS_AS(g.assert_integrity(), helpers::assertion_error);
         }
     }
     SECTION("edge is duplicated in a list of a single node") {
         SECTION("in forward list") {
             a->forward_list.push_back(e);
-            REQUIRE_THROWS_AS(g.assert_integrity(), std::runtime_error);
+            REQUIRE_THROWS_AS(g.assert_integrity(), helpers::assertion_error);
         }
         SECTION("in backward list") {
             b->backward_list.push_back(e);
-            REQUIRE_THROWS_AS(g.assert_integrity(), std::runtime_error);
+            REQUIRE_THROWS_AS(g.assert_integrity(), helpers::assertion_error);
         }
     }
     SECTION("edge is attached to a wrong node") {
         SECTION("in forward list") {
             a->forward_list.clear();
             c->forward_list.push_back(e);
-            REQUIRE_THROWS_AS(g.assert_integrity(), std::runtime_error);
+            REQUIRE_THROWS_AS(g.assert_integrity(), helpers::assertion_error);
         }
         SECTION("in backward list") {
             b->backward_list.clear();
             c->backward_list.push_back(e);
-            REQUIRE_THROWS_AS(g.assert_integrity(), std::runtime_error);
+            REQUIRE_THROWS_AS(g.assert_integrity(), helpers::assertion_error);
         }
     }
     SECTION("edge is orphan") {
         SECTION("by forward list") {
             a->forward_list.clear();
-            REQUIRE_THROWS_AS(g.assert_integrity(), std::runtime_error);
+            REQUIRE_THROWS_AS(g.assert_integrity(), helpers::assertion_error);
         }
         SECTION("by backward list") {
             b->backward_list.clear();
-            REQUIRE_THROWS_AS(g.assert_integrity(), std::runtime_error);
+            REQUIRE_THROWS_AS(g.assert_integrity(), helpers::assertion_error);
         }
         SECTION("by all lists") {
             a->forward_list.clear();
             b->backward_list.clear();
-            REQUIRE_THROWS_AS(g.assert_integrity(), std::runtime_error);
+            REQUIRE_THROWS_AS(g.assert_integrity(), helpers::assertion_error);
         }
     }
     SECTION("edge ends is flipped") {
         using std::swap;
         swap(e->source_node, e->target_node);
-        REQUIRE_THROWS_AS(g.assert_integrity(), std::runtime_error);
+        REQUIRE_THROWS_AS(g.assert_integrity(), helpers::assertion_error);
     }
 }
 
@@ -153,11 +153,11 @@ TEST_CASE("graph checker rejects invalidated edge", "[graph][checker]") {
 
     SECTION("in forward list") {
         b->backward_list.clear();
-        REQUIRE_THROWS_AS(g.assert_integrity(), std::runtime_error);
+        REQUIRE_THROWS_AS(g.assert_integrity(), helpers::assertion_error);
     }
 
     SECTION("in backward list") {
         a->forward_list.clear();
-        REQUIRE_THROWS_AS(g.assert_integrity(), std::runtime_error);
+        REQUIRE_THROWS_AS(g.assert_integrity(), helpers::assertion_error);
     }
 }

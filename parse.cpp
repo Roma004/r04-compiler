@@ -1,26 +1,39 @@
 #include <cstdlib>
+#include <format>
 #include <fstream>
 #include <iostream>
-#include <regex>
+#include <memory>
+#include <stdexcept>
+#include <string>
 #include <string_view>
+#include <variant>
 
-#include <frontend/ast/ast.hpp>
-#include <frontend/parser/context.hpp>
+#include "backend/vm64_16/backend.hpp"
+#include "contract/builders.hpp"
+#include "contract/hir/hir.hpp"
+#include "contract/mir/mir.hpp"
+#include "frontend/ast/ast.hpp"
+#include "frontend/parser/context.hpp"
+#include "tools/macro_template.hpp"
 
-namespace {
+enum class Stage { Syntax, Semantic, HIR, MIR, Target, Complete };
 
-enum class Stage { Syntax, SyntaxSemantic };
+// Name of the file the target program is generated into unless `-o` is given.
+constexpr const char *DEFAULT_TARGET_FILE = "target.cpp";
 
 void print_usage(std::string_view prog) {
     std::cout << "usage: " << prog
-              << " [--syntax|--syntax-semantic] "
-                 "<filename>"
+              << " [--syntax|--semantic|--hir|--mir|--target] "
+                 "[-o <target file>] <filename>"
               << std::endl;
 }
 
-Stage parse_args(int argc, char **argv, const char *&filename) {
-    Stage stage = Stage::SyntaxSemantic;
+Stage parse_args(
+    int argc, char **argv, const char *&filename, const char *&target_file
+) {
+    Stage stage = Stage::Complete;
     filename = nullptr;
+    target_file = DEFAULT_TARGET_FILE;
 
     for (int i = 1; i < argc; ++i) {
         std::string_view arg = argv[i];
@@ -28,7 +41,20 @@ Stage parse_args(int argc, char **argv, const char *&filename) {
         if (arg == "--syntax") {
             stage = Stage::Syntax;
         } else if (arg == "--semantic") {
-            stage = Stage::SyntaxSemantic;
+            stage = Stage::Semantic;
+        } else if (arg == "--hir") {
+            stage = Stage::HIR;
+        } else if (arg == "--mir" || arg == "--lir") {
+            stage = Stage::MIR;
+        } else if (arg == "--target") {
+            stage = Stage::Target;
+        } else if (arg == "-o" || arg == "--output") {
+            if (i + 1 >= argc) {
+                std::cerr << "missing argument for " << arg << std::endl;
+                print_usage(argv[0]);
+                std::exit(2);
+            }
+            target_file = argv[++i];
         } else if (arg == "--help" || arg == "-h") {
             print_usage(argv[0]);
             std::exit(0);
@@ -53,65 +79,133 @@ Stage parse_args(int argc, char **argv, const char *&filename) {
     return stage;
 }
 
-} // namespace
-
-int main(int argc, char **argv) {
-    const char *filename = nullptr;
-    Stage stage = parse_args(argc, argv, filename);
-
-    std::ifstream fin;
-    fin.open(filename);
-    if (!fin) {
-        std::cerr << "cannot open file: " << filename << std::endl;
-        return 1;
-    }
-
-    static const std::regex re(R"(//[^\n]*)");
-
-    std::string input;
-    std::string rd;
-    while (std::getline(fin, rd))
-        input += std::regex_replace(rd, re, "") + '\n';
-
-    frontend::parser::ParserContext ctx(input);
-
-    if (!ctx.parse()) {
-        std::cerr << "Invalid input!" << std::endl;
-        return 1;
-    }
-
-    int ret = 0;
-    if (stage == Stage::SyntaxSemantic) {
-        if (!ctx.ast.check_semantics(ctx)) {
-            for (auto &msg : ctx.errors) {
-                std::cerr << std::format(
-                    "Semantic Error: `{}` at: {}:{}",
-                    msg.msg,
-                    msg.loc.line,
-                    msg.loc.column
-                ) << std::endl;
-            }
-            ret = 1;
-        }
-    }
-
+void write_ast(frontend::ast::Ast &ast, const std::string &filename) {
     std::fstream fout;
-    fout.open("asd.dot", std::ios_base::out);
-    ctx.ast.to_dot(
+    fout.open(filename, std::ios_base::out);
+    ast.to_dot(
         fout,
         /* node attrs */ {{"shape", "record"}},
         /* node conv  */
-        [&ctx](const auto &n) -> helpers::DOTList {
+        [&ast](const auto &n) -> helpers::DOTList {
             return {
-                {"label", ctx.ast.repr_node(n)},
+                {"label", ast.repr_node(n)},
             };
         },
         /* edge conv  */
-        [&ctx](const auto &e) -> helpers::DOTList {
-            return {{"label", ctx.ast.repr_edge(e)}};
+        [&ast](const auto &e) -> helpers::DOTList {
+            return {{"label", ast.repr_edge(e)}};
         }
     );
     fout.close();
+}
 
-    return ret;
+void write_hir(
+    contract::hir::TranslationUnit &unit, const std::string &filename
+) {
+    std::fstream fout;
+    fout.open(filename, std::ios_base::out);
+    for (auto &func : unit.functions) fout << func.repr() << std::endl;
+    fout.close();
+}
+
+std::string global_repr(const contract::mir::GlobalObject &global) {
+    std::string init;
+    if (std::holds_alternative<std::monostate>(global.initializer)) {
+        init = "zero";
+    } else if (std::holds_alternative<uint64_t>(global.initializer)) {
+        init = std::format("{}", std::get<uint64_t>(global.initializer));
+    } else if (std::holds_alternative<std::string>(global.initializer)) {
+        init = std::format("\"{}\"", std::get<std::string>(global.initializer));
+    } else {
+        init = "bytes";
+    }
+    return std::format("  g{}: {} bytes = {}", global.id, global.size, init);
+}
+
+void write_mir(
+    contract::mir::TranslationUnit &unit, const std::string &filename
+) {
+    std::fstream fout;
+    fout.open(filename, std::ios_base::out);
+
+    // initialized objects are listed separately from zero-initialized ones
+    auto section = [&fout, &unit](const char *name, bool initialized) {
+        fout << name << ':' << std::endl;
+        for (auto &symbol : unit.symbols) {
+            const auto *global =
+                std::get_if<contract::mir::GlobalObject>(&symbol);
+            if (global == nullptr) continue;
+            const bool is_data =
+                !std::holds_alternative<std::monostate>(global->initializer);
+            if (is_data != initialized) continue;
+            fout << global_repr(*global) << std::endl;
+        }
+    };
+
+    section(".data", true);
+    section(".bss", false);
+    fout << ".text:" << std::endl;
+    for (auto &symbol : unit.symbols) {
+        if (const auto *func = std::get_if<contract::mir::Function>(&symbol))
+            fout << func->repr() << std::endl;
+    }
+    fout.close();
+}
+
+int do_compile(
+    Stage stage, const std::string &filename, const std::string &target_file
+) {
+#define STAGE(st) \
+    if (stage < Stage::st) return 0;
+
+    STAGE(Syntax);
+    auto ctx = contract::parse(filename);
+    if (!ctx) return 1;
+    write_ast(*(ctx->ast), "ast_syntax.dot");
+
+    STAGE(Semantic);
+    auto ast = contract::make_ast(*ctx);
+    if (!ast) return 1;
+    write_ast(*ast, "ast_semantic.dot");
+
+    STAGE(HIR);
+    auto hir_unit = contract::make_hir(*ast);
+    if (!hir_unit) return 1;
+    write_hir(*hir_unit, "hir.asm");
+
+    STAGE(MIR);
+    auto mir_unit = contract::make_mir(*hir_unit);
+    if (!mir_unit) return 1;
+    write_mir(*mir_unit, "mir.asm");
+
+    STAGE(Target);
+    std::ofstream target(target_file);
+    if (!target)
+        throw std::runtime_error(
+            std::format("cannot open `{}` for writing", target_file)
+        );
+
+    // The target platform is selected by the concrete backend class.
+    backend::vm64_16::Vm64_16 vm64_16;
+    vm64_16.load(*mir_unit);
+    vm64_16.allocate_registers();
+    vm64_16.generate(target);
+
+    STAGE(Complete);
+    return 0;
+#undef STAGE
+}
+
+int main(int argc, char **argv) {
+    const char *filename = nullptr;
+    const char *target_file = nullptr;
+    Stage stage = parse_args(argc, argv, filename, target_file);
+
+    try {
+        return do_compile(stage, filename, target_file);
+    } catch (const helpers::assertion_error &e) {
+        std::cerr << e.what() << std::endl;
+        e.trace().print(std::cerr);
+        return 1;
+    }
 }

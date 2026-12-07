@@ -1,11 +1,10 @@
+#include "contract/type_info.hpp"
 #include "frontend/ast/ast.hpp"
-#include "frontend/ast/type_info.hpp"
 #include "frontend/ast/types.hpp"
 #include "frontend/parser/context.hpp"
 #include "frontend/parser/source_map.hpp"
 
 #include <algorithm>
-#include <cassert>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -19,6 +18,12 @@
 
 namespace frontend::ast {
 
+// Implementation details of the semantic analysis are local to this
+// translation unit: `make_hir.cpp` defines its own `context`, and two distinct
+// definitions of one class in one namespace violate the ODR (the linker then
+// merges their inline destructors and corrupts memory).
+namespace {
+
 inline auto find_edge(Ast::node_iter n, int data) {
     return std::ranges::find_if(n->forward_edges(), [data](auto e) {
         return e->get_data().data == data;
@@ -27,7 +32,7 @@ inline auto find_edge(Ast::node_iter n, int data) {
 
 inline Ast::edge_iter get_edge(Ast::node_iter n, int data) {
     auto it = find_edge(n, data);
-    assert(it != n->forward_edges().end());
+    DEBUG_ASSERT(it != n->forward_edges().end());
     return *it;
 }
 
@@ -83,6 +88,7 @@ static node_type make_boolean_type(TypeTable &tb) {
 struct scope_entry {
     std::string name;
     node_type type;
+    node_t *declaration;
     bool is_global = false;
 };
 
@@ -94,7 +100,8 @@ struct scope_layer {
 struct function_entry {
     std::string name;
     node_type type{};
-    std::optional<Ast::node_iter> body{};
+    helpers::optional<Ast::node_iter> body{};
+    node_t *declaration;
     parser::SourceLocation loc;
 };
 
@@ -123,7 +130,7 @@ struct context {
     std::vector<function_entry> functions;
     function_entry *current_function;
 
-    TypeTable &types() { return pctx.ast.types; }
+    TypeTable &types() { return pctx.ast->types; }
 
     void push_scope(bool is_loop);
     void pop_scope();
@@ -134,16 +141,12 @@ struct context {
     scope_entry *lookup_var(std::string_view name);
     scope_entry *lookup_global_var(std::string_view name);
     bool insert_name(
-        std::string_view name,
-        const node_type &type,
-        bool is_global,
-        const loc_t &loc
+        std::string_view name, const node_type &type, bool is_global, node n
     );
 
     function_entry *get_function(std::string_view name);
-    function_entry *register_function(
-        std::string_view name, const node_type &type, const loc_t &loc
-    );
+    function_entry *
+    register_function(std::string_view name, const node_type &type, node n);
     bool declare_variable(node decl);
 
     bool is_lvalue(node n, bool require_global = false);
@@ -160,8 +163,8 @@ struct context {
     node_type make_function_type(
         const node_type &return_type, const std::vector<node_type> &params
     );
-    std::optional<node_type> make_node_type(node n);
-    std::optional<types::Literal> eval_const(node n);
+    helpers::optional<node_type> make_node_type(node n);
+    helpers::optional<types::Literal> eval_const(node n);
 
     bool check_global_names();
     bool check_structure(node n);
@@ -188,6 +191,7 @@ struct context {
     bool check_get(node expr);
     bool check_cast(node expr);
     bool check_call(node expr);
+    bool check_macro(node expr);
     bool check_sizeof(node expr);
     bool check_condition(node n);
     bool check_return(node n);
@@ -211,7 +215,7 @@ void context::push_scope(bool is_loop) {
 }
 
 void context::pop_scope() {
-    assert(!scopes.empty());
+    DEBUG_ASSERT(!scopes.empty());
     scopes.pop_back();
 }
 
@@ -238,15 +242,13 @@ scope_entry *context::lookup_global_var(std::string_view name) {
 }
 
 bool context::insert_name(
-    std::string_view name,
-    const node_type &type,
-    bool is_global,
-    const loc_t &loc
+    std::string_view name, const node_type &type, bool is_global, node n
 ) {
     auto &layer = top_scope();
     auto it = std::ranges::find_if(layer.names, [name](auto &e) {
         return e.name == name;
     });
+    const auto &loc = n->get_data().loc;
     if (it != layer.names.end()) {
         return insert_error(
             std::format("redefinition of name `{}`", name), loc
@@ -259,7 +261,7 @@ bool context::insert_name(
         );
     }
 
-    layer.names.push_back({std::string(name), type, is_global});
+    layer.names.push_back({std::string(name), type, &n->get_data(), is_global});
     return true;
 }
 
@@ -272,8 +274,9 @@ function_entry *context::get_function(std::string_view name) {
 }
 
 function_entry *context::register_function(
-    std::string_view name, const node_type &type, const loc_t &loc
+    std::string_view name, const node_type &type, const node n
 ) {
+    const auto &loc = n->get_data().loc;
     if (get_function(name) || lookup_global_var(name)) {
         insert_error(
             std::format("redefinition of global name `{}`", name), loc
@@ -283,6 +286,7 @@ function_entry *context::register_function(
     functions.push_back({
         .name = std::string(name),
         .type = type,
+        .declaration = &n->get_data(),
         .loc = loc,
     });
     return &functions.back();
@@ -311,7 +315,7 @@ bool context::is_types_compatible(
         case IGNORE: return true;
         case MAY_BE_CONST: return a == b || a;
         case MAY_BE_MUTIBLE: return a == b || !a;
-        default: assert("invalid const policy" && false);
+        default: DEBUG_ASSERT("invalid const policy" && false);
         }
     };
 
@@ -394,8 +398,8 @@ node_type context::make_function_type(
     return node_type{.type_id = id};
 }
 
-std::optional<node_type> context::make_node_type(node n) {
-    assert(n->get_data().is<types::TypeSpec>());
+helpers::optional<node_type> context::make_node_type(node n) {
+    DEBUG_ASSERT(n->get_data().is<types::TypeSpec>());
 
     auto &ts = n->get_data().get<types::TypeSpec>();
     if (!types().has_type(ts.name)) {
@@ -480,13 +484,13 @@ std::optional<node_type> context::make_node_type(node n) {
             continue;
         }
 
-        assert("invalid type modifier" && false);
+        DEBUG_ASSERT("invalid type modifier" && false);
     }
 
     return type;
 }
 
-std::optional<types::Literal> context::eval_const(node n) {
+helpers::optional<types::Literal> context::eval_const(node n) {
     auto &d = n->get_data();
 
     if (d.is<types::Literal>()) return d.get<types::Literal>();
@@ -534,13 +538,13 @@ std::optional<types::Literal> context::eval_const(node n) {
 
     if (d.is<types::SizeOf>()) {
         node of = get_node(n, types::SizeOf::OF);
-        std::optional<node_type> type;
+        helpers::optional<node_type> type;
 
         if (of->get_data().is<types::TypeSpec>()) {
             if (!(type = make_node_type(of))) return std::nullopt;
         } else {
             if (!check_expr(of)) return std::nullopt;
-            assert(of->get_data().type);
+            DEBUG_ASSERT(of->get_data().type);
             type = *of->get_data().type;
         }
 
@@ -584,7 +588,7 @@ bool context::is_lvalue(node n, bool require_global) {
 
 /** check if initializer is valid expression and may be converted to a type */
 bool context::check_initializer(node init, const node_type &type) {
-    assert(init->get_data().is<types::Initializer>());
+    DEBUG_ASSERT(init->get_data().is<types::Initializer>());
 
     const bool is_global = is_global_scope();
     const bool is_array = type.is_array(types());
@@ -664,7 +668,7 @@ bool context::declare_variable(node decl) {
 
     // The declared name is not visible in its own initializer, so it is
     // inserted only afterwards initialization check.
-    return insert_name(dd.name, *type, is_global, decl->get_data().loc);
+    return insert_name(dd.name, *type, is_global, decl);
 }
 
 bool context::check_structure(node n) {
@@ -745,8 +749,10 @@ bool context::check_expr(node expr, const node_type *as_type, const_policy p) {
         const std::string &name = d.get<types::ID>().name;
         if (auto *entry = lookup_var(name)) {
             d.type = entry->type;
+            d.declaration = entry->declaration;
         } else if (auto *fn = get_function(name)) {
             d.type = fn->type;
+            d.declaration = fn->declaration;
         } else {
             ok = insert_error(std::format("undefined name `{}`", name), d.loc);
         }
@@ -787,8 +793,9 @@ bool context::check_expr(node expr, const node_type *as_type, const_policy p) {
     else if (d.is<types::Get>()) ok = check_get(expr);
     else if (d.is<types::Cast>()) ok = check_cast(expr);
     else if (d.is<types::Call>()) ok = check_call(expr);
+    else if (d.is<types::Macro>()) ok = check_macro(expr);
     else if (d.is<types::SizeOf>()) ok = check_sizeof(expr);
-    else assert("unsupported expression node" && false);
+    else DEBUG_ASSERT("unsupported expression node" && false);
 
     if (ok && as_type) {
         if (!is_types_compatible(*d.type, *as_type, p)) {
@@ -816,8 +823,8 @@ bool context::check_binary_op(node expr) {
 
     auto &lt_opt = left->get_data().type;
     auto &rt_opt = right->get_data().type;
-    assert(lt_opt);
-    assert(rt_opt);
+    DEBUG_ASSERT(lt_opt);
+    DEBUG_ASSERT(rt_opt);
 
     const node_type &lt = *lt_opt;
     const node_type &rt = *rt_opt;
@@ -890,7 +897,7 @@ bool context::check_unary_op(node expr) {
     if (!check_expr(arg)) return false;
 
     auto &arg_type = arg->get_data().type;
-    assert(arg_type);
+    DEBUG_ASSERT(arg_type);
 
     if (!arg_type->is_integer(types())) {
         return insert_error(
@@ -919,8 +926,8 @@ bool context::check_subscript(node expr) {
 
     auto &value_type = value->get_data().type;
     auto &index_type = index->get_data().type;
-    assert(value_type);
-    assert(index_type);
+    DEBUG_ASSERT(value_type);
+    DEBUG_ASSERT(index_type);
 
     if (!value_type->is_array(types()) && !value_type->is_pointer(types())) {
         return insert_error(
@@ -943,7 +950,7 @@ bool context::check_deref(node expr) {
     if (!check_expr(value)) return false;
 
     auto &value_type = value->get_data().type;
-    assert(value_type);
+    DEBUG_ASSERT(value_type);
 
     if (!value_type->is_pointer(types())) {
         return insert_error("cannot dereference a non-pointer value", d.loc);
@@ -960,7 +967,7 @@ bool context::check_addr(node expr) {
     if (!check_expr(value)) return false;
 
     auto &value_type = value->get_data().type;
-    assert(value_type);
+    DEBUG_ASSERT(value_type);
 
     if (!is_lvalue(value)) {
         return insert_error(
@@ -981,7 +988,7 @@ bool context::check_get(node expr) {
     if (!check_expr(base)) return false;
 
     auto &base_type = base->get_data().type;
-    assert(base_type);
+    DEBUG_ASSERT(base_type);
 
     if (!base_type->is_struct(types())) {
         return insert_error(
@@ -1026,7 +1033,7 @@ bool context::check_cast(node expr) {
     } else if (!check_expr(value)) return false;
 
     const auto &value_type = value->get_data().type;
-    assert(value_type);
+    DEBUG_ASSERT(value_type);
 
     const bool a_int = type->is_integer(types());
     const bool a_ptr = type->is_pointer(types());
@@ -1070,7 +1077,7 @@ bool context::check_call(node expr) {
     if (!check_expr(callee)) return false;
 
     auto &callee_type = callee->get_data().type;
-    assert(callee_type);
+    DEBUG_ASSERT(callee_type);
 
     if (!callee_type->is_function(types())) {
         return insert_error(
@@ -1109,7 +1116,7 @@ bool context::check_call(node expr) {
             continue;
         }
         auto &arg_type = arg->get_data().type;
-        assert(arg_type);
+        DEBUG_ASSERT(arg_type);
         if (!is_types_compatible(fn.fields[i].type, *arg_type, MAY_BE_CONST)) {
             ok = insert_error(
                 std::format(
@@ -1129,18 +1136,60 @@ bool context::check_call(node expr) {
     return true;
 }
 
+bool context::check_macro(node expr) {
+    auto &d = expr->get_data();
+    auto &macro = d.get<types::Macro>();
+
+    constexpr std::size_t max_syscall_args = 6;
+
+    if (macro.name != "syscall") {
+        return insert_error(
+            std::format("`#{}` is not a macro of this compiler", macro.name),
+            d.loc
+        );
+    }
+
+    std::vector<node> args;
+    for (auto e : expr->forward_edges()) {
+        if (e->get_data().data < types::Macro::ARG0) continue;
+        args.push_back(e->target());
+    }
+
+    if (args.empty() || args.size() > max_syscall_args) {
+        return insert_error(
+            std::format(
+                "macro `#{}` takes from 1 to {} arguments, {} given",
+                macro.name,
+                max_syscall_args,
+                args.size()
+            ),
+            d.loc
+        );
+    }
+
+    bool ok = true;
+    for (node arg : args) {
+        if (!check_expr(arg)) ok = false;
+    }
+    if (!ok) return false;
+
+    d.type = node_type{.type_id = types().get_id("uint64_t")};
+    return true;
+}
+
 bool context::check_sizeof(node expr) {
     auto &d = expr->get_data();
     node of = get_node(expr, types::SizeOf::OF);
-    std::optional<node_type> type;
+    helpers::optional<node_type> type;
 
     if (of->get_data().is<types::TypeSpec>()) {
         type = make_node_type(of);
         if (!type) return false;
+        of->get_data().type = *type;
     } else {
         if (!check_expr(of)) return false;
         type = of->get_data().type;
-        assert(type);
+        DEBUG_ASSERT(type);
     }
 
     if (type->is_function(types())) {
@@ -1158,7 +1207,7 @@ bool context::check_sizeof(node expr) {
 bool context::check_condition(node cond) {
     if (!check_expr(cond)) return false;
     auto &type = cond->get_data().type;
-    assert(type);
+    DEBUG_ASSERT(type);
 
     if (!type->is_integer(types()))
         return insert_error(
@@ -1196,7 +1245,7 @@ bool context::check_return(node stmt) {
 
     if (!check_expr(value)) return false;
     auto &value_type = value->get_data().type;
-    assert(value_type);
+    DEBUG_ASSERT(value_type);
 
     if (!is_types_compatible(ret, *value_type, MAY_BE_CONST))
         return insert_error(
@@ -1239,11 +1288,11 @@ bool context::check_assignment(node expr) {
     }
 
     const auto &right_type = right->get_data().type;
-    assert(right_type);
+    DEBUG_ASSERT(right_type);
 
     if (!check_expr(left)) return false;
     const auto &left_type = left->get_data().type;
-    assert(left_type);
+    DEBUG_ASSERT(left_type);
 
     if (!is_lvalue(left)) {
         return insert_error(
@@ -1318,7 +1367,7 @@ bool context::check_for_stmt(node stmt) {
         case types::For::STEP: ok = check_stmt(e->target()) && ok; break;
         case types::For::COND: ok = check_condition(e->target()) && ok; break;
         case types::For::STMT: ok = check_stmt(e->target()) && ok; break;
-        default: assert("invalid node type" && false);
+        default: DEBUG_ASSERT("invalid node type" && false);
         }
     }
 
@@ -1403,6 +1452,7 @@ bool context::check_function(node stmt) {
     // build function type from return type and argumnets
     node_type fn_type = make_function_type(*return_type, arg_types);
     decl->get_data().type = fn_type;
+    stmt->get_data().type = fn_type;
 
     // determine, wether body of function is defined for this stetement
     auto body_edge = find_edge(stmt, types::Function::BODY);
@@ -1427,7 +1477,7 @@ bool context::check_function(node stmt) {
                 decl->get_data().loc
             );
         }
-    } else if (!(fn = register_function(name, fn_type, stmt->get_data().loc))) {
+    } else if (!(fn = register_function(name, fn_type, stmt))) {
         return false;
     }
 
@@ -1482,9 +1532,9 @@ bool context::check_main() {
 }
 
 bool context::check_global_names() {
-    Ast &ast = pctx.ast;
+    Ast &ast = *pctx.ast;
     node root = ast.get_root();
-    assert(root->get_data().is<types::Root>());
+    DEBUG_ASSERT(root->get_data().is<types::Root>());
 
     push_scope(false);
 
@@ -1502,7 +1552,7 @@ bool context::check_global_names() {
         } else if (d.is<types::Assign>()) {
             ok = check_assignment(stmt) && ok;
         } else {
-            assert("invalid global statement" && false);
+            DEBUG_ASSERT("invalid global statement" && false);
         }
     }
 
@@ -1510,6 +1560,8 @@ bool context::check_global_names() {
 
     return ok && pctx.errors.empty();
 }
+
+}; // namespace
 
 bool Ast::check_semantics(parser::ParserContext &ctx) {
     context c{.pctx = ctx};

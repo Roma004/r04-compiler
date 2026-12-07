@@ -75,7 +75,7 @@ TEST_CASE("tree checker rejects cycles", "[tree][checker]") {
         t.set_root(a);
         t.emplace_edge(a, b, "ab");
         t.emplace_edge(b, a, "ba");
-        REQUIRE_THROWS_AS(t.assert_integrity(), std::runtime_error);
+        REQUIRE_THROWS_AS(t.assert_integrity(), helpers::assertion_error);
     }
 
     SECTION("three node ring") {
@@ -87,7 +87,7 @@ TEST_CASE("tree checker rejects cycles", "[tree][checker]") {
         t.emplace_edge(a, b, "ab");
         t.emplace_edge(b, c, "bc");
         t.emplace_edge(c, a, "ca");
-        REQUIRE_THROWS_AS(t.assert_integrity(), std::runtime_error);
+        REQUIRE_THROWS_AS(t.assert_integrity(), helpers::assertion_error);
     }
 
     SECTION("longer ring") {
@@ -101,7 +101,7 @@ TEST_CASE("tree checker rejects cycles", "[tree][checker]") {
         t.emplace_edge(b, c, "bc");
         t.emplace_edge(c, d, "cd");
         t.emplace_edge(d, a, "da");
-        REQUIRE_THROWS_AS(t.assert_integrity(), std::runtime_error);
+        REQUIRE_THROWS_AS(t.assert_integrity(), helpers::assertion_error);
     }
 
     SECTION("self loop") {
@@ -109,7 +109,7 @@ TEST_CASE("tree checker rejects cycles", "[tree][checker]") {
         auto a = t.emplace_node(1);
         t.set_root(a);
         t.emplace_edge(a, a, "aa");
-        REQUIRE_THROWS_AS(t.assert_integrity(), std::runtime_error);
+        REQUIRE_THROWS_AS(t.assert_integrity(), helpers::assertion_error);
     }
 }
 
@@ -126,7 +126,7 @@ TEST_CASE("tree checker rejects merged branches", "[tree][checker]") {
         t.emplace_edge(a, c, "ac");
         t.emplace_edge(b, d, "bd");
         t.emplace_edge(c, d, "cd");
-        REQUIRE_THROWS_AS(t.assert_integrity(), std::runtime_error);
+        REQUIRE_THROWS_AS(t.assert_integrity(), helpers::assertion_error);
     }
 
     SECTION("node with two parents") {
@@ -140,7 +140,7 @@ TEST_CASE("tree checker rejects merged branches", "[tree][checker]") {
         t.emplace_edge(a, b, "ab");
         t.emplace_edge(a, c, "ac");
         t.emplace_edge(b, c, "bc");
-        REQUIRE_THROWS_AS(t.assert_integrity(), std::runtime_error);
+        REQUIRE_THROWS_AS(t.assert_integrity(), helpers::assertion_error);
     }
 
     SECTION("two subtrees glued at the bottom") {
@@ -159,6 +159,6 @@ TEST_CASE("tree checker rejects merged branches", "[tree][checker]") {
         t.emplace_edge(b, d, "bd");
         t.emplace_edge(c, e, "ce");
         t.emplace_edge(d, e, "de");
-        REQUIRE_THROWS_AS(t.assert_integrity(), std::runtime_error);
+        REQUIRE_THROWS_AS(t.assert_integrity(), helpers::assertion_error);
     }
 }

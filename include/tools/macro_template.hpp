@@ -64,6 +64,27 @@
 #define FC_19(fn, x, ...) fn(x), FC_18(fn, __VA_ARGS__)
 #define FC_20(fn, x, ...) fn(x), FC_19(fn, __VA_ARGS__)
 
+#define FS_1(fn, x)       fn(x);
+#define FS_2(fn, x, ...)  fn(x); FS_1 (fn, __VA_ARGS__)
+#define FS_3(fn, x, ...)  fn(x); FS_2 (fn, __VA_ARGS__)
+#define FS_4(fn, x, ...)  fn(x); FS_3 (fn, __VA_ARGS__)
+#define FS_5(fn, x, ...)  fn(x); FS_4 (fn, __VA_ARGS__)
+#define FS_6(fn, x, ...)  fn(x); FS_5 (fn, __VA_ARGS__)
+#define FS_7(fn, x, ...)  fn(x); FS_6 (fn, __VA_ARGS__)
+#define FS_8(fn, x, ...)  fn(x); FS_7 (fn, __VA_ARGS__)
+#define FS_9(fn, x, ...)  fn(x); FS_8 (fn, __VA_ARGS__)
+#define FS_10(fn, x, ...) fn(x); FS_9 (fn, __VA_ARGS__)
+#define FS_11(fn, x, ...) fn(x); FS_10(fn, __VA_ARGS__)
+#define FS_12(fn, x, ...) fn(x); FS_11(fn, __VA_ARGS__)
+#define FS_13(fn, x, ...) fn(x); FS_12(fn, __VA_ARGS__)
+#define FS_14(fn, x, ...) fn(x); FS_13(fn, __VA_ARGS__)
+#define FS_15(fn, x, ...) fn(x); FS_14(fn, __VA_ARGS__)
+#define FS_16(fn, x, ...) fn(x); FS_15(fn, __VA_ARGS__)
+#define FS_17(fn, x, ...) fn(x); FS_16(fn, __VA_ARGS__)
+#define FS_18(fn, x, ...) fn(x); FS_17(fn, __VA_ARGS__)
+#define FS_19(fn, x, ...) fn(x); FS_18(fn, __VA_ARGS__)
+#define FS_20(fn, x, ...) fn(x); FS_19(fn, __VA_ARGS__)
+
 #define NARG(...)                               \
     NARG_(                                      \
         __VA_ARGS__,                            \
@@ -86,6 +107,9 @@
 
 #define FOR_EACH_CALL(fn, ...) \
     CAT(FC_, NARG(__VA_ARGS__))(fn, __VA_ARGS__)
+
+#define FOR_EACH_STMT(fn, ...) \
+    CAT(FS_, NARG(__VA_ARGS__))(fn, __VA_ARGS__)
 
 
 #ifdef NDEBUG

@@ -1,33 +1,34 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.14)
 
-project(r04-compiler LANGUAGES CXX)
+project(r04-compiler LANGUAGES C CXX)
 
 enable_testing()
 
 include_directories(include)
 include_directories(lib/ctpg/include)
 
-if (PROD)
-add_definitions("-O2 -s -g0 -std=c++20")
-else()
-add_definitions("-O0 -ggdb3 -std=c++20")
-endif()
+# --------------- VIRTUAL MACHINE -------------------
 
-add_definitions("-DAST_REMOVE_UNUSED_NODES")
+add_subdirectory(lib/vm)
 
-# tests
+# programs for the vm64_16 runtime
+include(${PROJECT_SOURCE_DIR}/lib/vm/vm_program.cmake)
+
+# ------------------- CPPTRACE ----------------------
+
+include(FetchContent)
+FetchContent_Declare(
+  cpptrace
+  GIT_REPOSITORY https://github.com/jeremy-rifkin/cpptrace.git
+  GIT_TAG        v1.0.4 # <HASH or TAG>
+)
+FetchContent_MakeAvailable(cpptrace)
+
+# ------------------- CATCH2 ----------------------
+
 find_package(Catch2 REQUIRED)
 
-set(TOOLS_TESTS tools_tests)
-set(COMPILER parser)
-
-file(GLOB_RECURSE TEST_FILES "${PROJECT_SOURCE_DIR}/tests/tools/*.cpp")
-
-add_executable(${TOOLS_TESTS} ${TEST_FILES})
-target_link_libraries(${TOOLS_TESTS} PRIVATE Catch2::Catch2WithMain)
-target_compile_options(${TOOLS_TESTS} PRIVATE --coverage)
-target_link_options(${TOOLS_TESTS} PRIVATE --coverage)
-add_test(NAME ${TOOLS_TESTS} COMMAND ${TOOLS_TESTS})
+# -------------------- CTPG -----------------------
 
 add_library(ctpg INTERFACE)
 target_include_directories(ctpg INTERFACE
@@ -51,6 +52,8 @@ target_compile_options(
 target_include_directories(frontend_parser PUBLIC
     ${PROJECT_SOURCE_DIR}/include)
 target_link_libraries(frontend_parser PUBLIC ctpg::ctpg)
+target_link_libraries(frontend_parser PUBLIC cpptrace::cpptrace)
+target_compile_options(frontend_parser PRIVATE "-std=c++20")
 target_link_options(frontend_parser PUBLIC --coverage)
 
 ctpg_add_parser_table(
@@ -61,9 +64,26 @@ ctpg_add_parser_table(
     LINK_LIBRARIES  frontend_parser
 )
 
+# ----------------- ECXECUTABLE ---------------------
+
+set(TOOLS_TESTS tools_tests)
+set(COMPILER parser)
+
+file(GLOB_RECURSE TEST_FILES "${PROJECT_SOURCE_DIR}/tests/tools/*.cpp")
+
+add_executable(${TOOLS_TESTS} ${TEST_FILES})
+target_link_libraries(${TOOLS_TESTS} PRIVATE Catch2::Catch2WithMain)
+target_link_libraries(${TOOLS_TESTS} PRIVATE cpptrace::cpptrace)
+target_compile_options(${TOOLS_TESTS} PRIVATE --coverage)
+target_compile_options(${TOOLS_TESTS} PRIVATE "-std=c++20")
+target_link_options(${TOOLS_TESTS} PRIVATE --coverage)
+add_test(NAME ${TOOLS_TESTS} COMMAND ${TOOLS_TESTS})
+
 add_executable(${COMPILER} parse.cpp)
 target_link_libraries(${COMPILER} PRIVATE frontend_parser)
 target_link_libraries(${COMPILER} PRIVATE frontend_parser_table)
+target_link_libraries(${COMPILER} PRIVATE cpptrace::cpptrace)
+target_compile_options(${COMPILER} PRIVATE "-std=c++20")
 add_dependencies(${COMPILER} frontend_parser_table)
 
 # compile commands
@@ -76,6 +96,8 @@ if (EXISTS ${CMAKE_CURRENT_BINARY_DIR}/${cmp_cmd_file})
 endif()
 
 set(COMPILIER_TESTS_SCRIPT "${PROJECT_SOURCE_DIR}/tests/frontend/run_tests.py")
+
+# ------------------ COMMANDS ----------------------
 
 add_custom_target(test-tools
     COMMAND ${TOOLS_TESTS}
@@ -100,6 +122,57 @@ add_custom_target(test-semantic
         --tests-dir ${PROJECT_SOURCE_DIR}/tests/frontend/inputs
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     COMMENT "run tests for parsing language syntax and semantic"
+    DEPENDS ${COMPILER}
+)
+
+# ------------------ TARGET PROGRAMS ----------------
+
+# Every program from tests/frontend/inputs/pass/compile is compiled by the
+# compiler into a source for the vm64_16 runtime, built as a program for that
+# runtime and run; what it prints is checked against tests/frontend/outputs.
+
+set(TARGET_PROGRAMS_DIR
+    ${PROJECT_SOURCE_DIR}/tests/frontend/inputs/pass/compile)
+set(TARGET_PROGRAM_BUILD_DIR ${CMAKE_BINARY_DIR}/targets)
+
+file(GLOB TARGET_PROGRAMS CONFIGURE_DEPENDS "${TARGET_PROGRAMS_DIR}/*.lsp" ${COMPILER})
+
+set(TARGET_PROGRAM_TARGETS "")
+foreach(source IN LISTS TARGET_PROGRAMS)
+    get_filename_component(name ${source} NAME_WE)
+
+    # keep the intermediate dumps the compiler writes next to the generated
+    # source instead of the build directory
+    set(work_dir "${TARGET_PROGRAM_BUILD_DIR}/${name}")
+    file(MAKE_DIRECTORY ${work_dir})
+    set(generated "${work_dir}/target.cpp")
+
+    add_custom_command(
+        OUTPUT ${generated}
+        COMMAND $<TARGET_FILE:${COMPILER}> --target ${source} -o ${generated}
+        DEPENDS ${COMPILER} ${source}
+        WORKING_DIRECTORY ${work_dir}
+        COMMENT "generating a target program from ${name}.lsp"
+        VERBATIM
+    )
+
+    vm_add_program(program_${name} ${generated})
+    add_dependencies(program_${name} ${COMPILER})
+    list(APPEND TARGET_PROGRAM_TARGETS program_${name})
+endforeach()
+
+add_custom_target(compile-programs
+    DEPENDS ${TARGET_PROGRAM_TARGETS}
+    COMMENT "build the programs from tests/frontend/inputs/pass/compile"
+)
+
+add_custom_target(test-compile
+    COMMAND python ${COMPILIER_TESTS_SCRIPT}
+        --compiler ${COMPILER}
+        --mode compile
+        --tests-dir ${PROJECT_SOURCE_DIR}/tests/frontend/inputs
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    COMMENT "run the programs from tests/frontend/inputs/pass/compile"
     DEPENDS ${COMPILER}
 )
 
