@@ -19,14 +19,37 @@
 
 enum class Stage { Syntax, Semantic, HIR, MIR, Target, Complete };
 
+// Paths the intermediate representations are written to. An empty path means
+// that no diagnostics are emitted for the corresponding stage.
+struct DiagnosticFiles {
+    std::string syntax_ast;
+    std::string semantic_ast;
+    std::string hir;
+    std::string mir;
+};
+
 // Name of the file the target program is generated into unless `-o` is given.
 constexpr const char *DEFAULT_TARGET_FILE = "target.cpp";
 
 void print_usage(std::string_view prog) {
     std::cout << "usage: " << prog
               << " [--syntax|--semantic|--hir|--mir|--target] "
-                 "[-o <target file>] [-I <include dir>]... <filename>"
+                 "[-o <target file>] [-I <include dir>]... "
+                 "[--dump-syntax-ast <file>] [--dump-semantic-ast <file>] "
+                 "[--dump-hir <file>] [--dump-mir <file>] <filename>"
               << std::endl;
+}
+
+// Returns the value that follows option `option` on the command line, advancing
+// `i` past it. Exits with a usage error when the value is missing.
+const char *
+take_argument(int argc, char **argv, int &i, std::string_view option) {
+    if (i + 1 >= argc) {
+        std::cerr << "missing argument for " << option << std::endl;
+        print_usage(argv[0]);
+        std::exit(2);
+    }
+    return argv[++i];
 }
 
 Stage parse_args(
@@ -34,7 +57,8 @@ Stage parse_args(
     char **argv,
     const char *&filename,
     const char *&target_file,
-    std::vector<std::string> &include_dirs
+    std::vector<std::string> &include_dirs,
+    DiagnosticFiles &diagnostic_files
 ) {
     Stage stage = Stage::Complete;
     filename = nullptr;
@@ -53,6 +77,14 @@ Stage parse_args(
             stage = Stage::MIR;
         } else if (arg == "--target") {
             stage = Stage::Target;
+        } else if (arg == "--dump-syntax-ast") {
+            diagnostic_files.syntax_ast = take_argument(argc, argv, i, arg);
+        } else if (arg == "--dump-semantic-ast") {
+            diagnostic_files.semantic_ast = take_argument(argc, argv, i, arg);
+        } else if (arg == "--dump-hir") {
+            diagnostic_files.hir = take_argument(argc, argv, i, arg);
+        } else if (arg == "--dump-mir") {
+            diagnostic_files.mir = take_argument(argc, argv, i, arg);
         } else if (arg == "-o" || arg == "--output") {
             if (i + 1 >= argc) {
                 std::cerr << "missing argument for " << arg << std::endl;
@@ -170,7 +202,8 @@ int do_compile(
     Stage stage,
     const std::string &filename,
     const std::string &target_file,
-    const std::vector<std::string> &include_dirs
+    const std::vector<std::string> &include_dirs,
+    const DiagnosticFiles &diagnostic_files
 ) {
 #define STAGE(st) \
     if (stage < Stage::st) return 0;
@@ -178,22 +211,26 @@ int do_compile(
     STAGE(Syntax);
     auto ctx = contract::parse(filename, include_dirs);
     if (!ctx) return 1;
-    write_ast(*(ctx->ast), "ast_syntax.dot");
+    if (!diagnostic_files.syntax_ast.empty())
+        write_ast(*(ctx->ast), diagnostic_files.syntax_ast);
 
     STAGE(Semantic);
     auto ast = contract::make_ast(*ctx);
     if (!ast) return 1;
-    write_ast(*ast, "ast_semantic.dot");
+    if (!diagnostic_files.semantic_ast.empty())
+        write_ast(*ast, diagnostic_files.semantic_ast);
 
     STAGE(HIR);
     auto hir_unit = contract::make_hir(*ast);
     if (!hir_unit) return 1;
-    write_hir(*hir_unit, "hir.asm");
+    if (!diagnostic_files.hir.empty())
+        write_hir(*hir_unit, diagnostic_files.hir);
 
     STAGE(MIR);
     auto mir_unit = contract::make_mir(*hir_unit);
     if (!mir_unit) return 1;
-    write_mir(*mir_unit, "mir.asm");
+    if (!diagnostic_files.mir.empty())
+        write_mir(*mir_unit, diagnostic_files.mir);
 
     STAGE(Target);
     std::ofstream target(target_file);
@@ -217,10 +254,15 @@ int main(int argc, char **argv) {
     const char *filename = nullptr;
     const char *target_file = nullptr;
     std::vector<std::string> include_dirs;
-    Stage stage = parse_args(argc, argv, filename, target_file, include_dirs);
+    DiagnosticFiles diagnostic_files;
+    Stage stage = parse_args(
+        argc, argv, filename, target_file, include_dirs, diagnostic_files
+    );
 
     try {
-        return do_compile(stage, filename, target_file, include_dirs);
+        return do_compile(
+            stage, filename, target_file, include_dirs, diagnostic_files
+        );
     } catch (const helpers::assertion_error &e) {
         std::cerr << e.what() << std::endl;
         e.trace().print(std::cerr);
