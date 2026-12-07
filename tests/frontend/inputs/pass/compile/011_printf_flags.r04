@@ -1,0 +1,12 @@
+// Purpose: The conversions of the standard `printf`: %d, %x, %s and %c.
+
+#include("stdlib/printf.r04")
+
+int32_t main() {
+    printf("decimal = %d\n", (uint64_t)2024);
+    printf("hex = %x\n", (uint64_t)0xBEEF);
+    printf("string = %s\n", (uint64_t)"hello");
+    printf("character = %c\n", (uint64_t)'Q');
+    printf("%d%%\n", (uint64_t)100);
+    return 0;
+}

@@ -1,0 +1,96 @@
+int8_t [1024] g_printf_buf;
+uint64_t g_printf_len;
+
+uint64_t strlen(const int8_t *text) {
+    uint64_t res = 0uL;
+    for (const int8_t *ptr = text; *ptr != 0; ptr = &ptr[1]) {
+        res += 1;
+    }
+    return res;
+}
+
+void_t putc(int8_t ch) {
+    #syscall(1, 1, (uint64_t)&ch, 1);
+}
+
+void_t puts(const int8_t *text) {
+    #syscall(1, 1, (uint64_t)text, strlen(text));
+}
+
+void_t printf_flush() {
+    g_printf_buf[g_printf_len] = (int8_t)0;
+    puts(&g_printf_buf[0]);
+    g_printf_len = 0uL;
+}
+
+void_t printf_putc(int8_t ch) {
+    if (g_printf_len == 1023) { printf_flush(); }
+    g_printf_buf[g_printf_len] = ch;
+    g_printf_len += 1;
+}
+
+void_t printf_puts(const int8_t *text) {
+    for (uint64_t i = 0uL; text[i] != 0; i += 1) { printf_putc((int8_t)text[i]); }
+}
+
+void_t printf_putd(int32_t value) {
+    if (value < 0) {
+        printf_putc('-');
+        value = 0 - value;
+    }
+    if (value == 0) {
+        printf_putc('0');
+        return;
+    }
+    int8_t [24] digits;
+    int32_t count = 0;
+    for (; value != 0; value /= 10) {
+        digits[count] = (int8_t)('0' + (value % 10));
+        count += 1;
+    }
+    for (; count != 0; count -= 1) { printf_putc(digits[count - 1]); }
+}
+
+void_t printf_putx(uint32_t value) {
+    if (value == 0) {
+        printf_putc('0');
+        return;
+    }
+    int8_t [16] digits;
+    int32_t count = 0;
+    for (; value != 0; value /= 16) {
+        int32_t digit = (int32_t)(value % 16);
+        if (digit < 10) {
+            digits[count] = (int8_t)('0' + digit);
+        } else {
+            digits[count] = (int8_t)('a' + (digit - 10));
+        }
+        count += 1;
+    }
+    for (; count != 0; count -= 1) { printf_putc(digits[count - 1]); }
+}
+
+void_t printf(const int8_t *fmt, uint64_t arg) {
+    for (uint64_t i = 0uL; fmt[i] != 0; i += 1) {
+        if (fmt[i] != '%') {
+            printf_putc((int8_t)fmt[i]);
+            continue;
+        }
+        i += 1;
+        if (fmt[i] == 'd') {
+            printf_putd((int32_t)arg);
+        } else if (fmt[i] == 'x') {
+            printf_putx((uint32_t)arg);
+        } else if (fmt[i] == 's') {
+            printf_puts((const int8_t *)arg);
+        } else if (fmt[i] == 'c') {
+            printf_putc((int8_t)arg);
+        } else if (fmt[i] == '%') {
+            printf_putc('%');
+        } else {
+            printf_putc('%');
+            printf_putc((int8_t)fmt[i]);
+        }
+    }
+    printf_flush();
+}

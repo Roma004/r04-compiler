@@ -8,8 +8,10 @@
 
 namespace contract {
 
-std::unique_ptr<frontend::parser::ParserContext>
-parse(const std::string &filename);
+std::unique_ptr<frontend::parser::ParserContext> parse(
+    const std::string &filename,
+    const std::vector<std::string> &include_dirs = {}
+);
 
 std::unique_ptr<frontend::ast::Ast> make_ast(frontend::parser::ParserContext &);
 std::unique_ptr<hir::TranslationUnit> make_hir(const frontend::ast::Ast &);

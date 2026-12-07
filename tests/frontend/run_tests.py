@@ -24,11 +24,12 @@ same algorithm, taken from
 i.e. the path of the test file relative to --tests-dir with the ".c"
 extension instead of ".r04" and the --tests-dir part replaced by
 --reference-dir (which defaults to the "reference" directory next to
---tests-dir).  The language has no i/o of its own, so a program reaches the
-target with the `#syscall` macro and prints its result itself (see the `putc`,
-`puts` and `puti` helpers of the test programs); the reference program prints
-the same text with `printf`.  The two programs are compared on their standard
-output and on the status they terminate with.
+--tests-dir).  The language has no i/o of its own, so a program prints its
+result through the `printf` of the standard library (included as
+"stdlib/printf.r04"), which reaches the target with the `#syscall` macro; the
+compiler is given `--r04-include` so that this include resolves.  The reference
+program prints the same text with the C `printf`.  The two programs are compared
+on their standard output and on the status they terminate with.
 
 Mode semantics:
 
@@ -45,6 +46,7 @@ Usage:
                          [--timeout N] [--filter REGEX] [--tests-dir DIR]
                          [--reference-dir DIR] [--cxx PATH] [--cc PATH]
                          [--vm-include DIR] [--vm-linker-script FILE]
+                         [--r04-include DIR]
 """
 
 import argparse
@@ -152,6 +154,11 @@ def build_arg_parser():
         "--vm-linker-script",
         default=os.path.join(PROJECT_ROOT, "lib", "vm", "linker", "linker.ld"),
         help="linker script of the vm64_16 runtime",
+    )
+    parser.add_argument(
+        "--r04-include",
+        default=os.path.join(PROJECT_ROOT, "lib", "r04", "include"),
+        help="include directory of the r04 standard library",
     )
     return parser
 
@@ -384,7 +391,18 @@ def program_test(compiler, source, options, timeout):
             reference_program = os.path.join(workdir, "reference")
 
             stages = [
-                ("generate", [compiler, "--target", source, "-o", target]),
+                (
+                    "generate",
+                    [
+                        compiler,
+                        "--target",
+                        "-I",
+                        options["r04_include"],
+                        source,
+                        "-o",
+                        target,
+                    ],
+                ),
                 (
                     "build",
                     [
@@ -589,6 +607,7 @@ def main(argv=None):
         "vm_linker_script": os.path.abspath(
             os.path.expanduser(args.vm_linker_script)
         ),
+        "r04_include": os.path.abspath(os.path.expanduser(args.r04_include)),
     }
 
     pattern = None

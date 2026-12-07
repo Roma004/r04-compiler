@@ -3,6 +3,7 @@
 #include "frontend/ast/types.hpp"
 #include "frontend/parser/context.hpp"
 #include "frontend/parser/source_map.hpp"
+#include <format>
 #include <type_traits>
 
 namespace frontend::parser {
@@ -13,14 +14,22 @@ using str = std::string_view;
 
 #define CTX ParserContext &ctx
 
-#define sv2loc(sv) ctx.src_map.locate(sv)
+// Both macros attach the name of the file being parsed to the location they
+// produce. The grammar rules only ever obtain locations through them and the
+// node helpers below, so no rule has to name the file explicitly.
+#define sv2loc(sv)  ctx.src_map.locate(sv)
+#define CURRENT_LOC ctx.src_map.current_location()
 
 using namespace ast;
 
 template <typename T, typename... Args>
-inline node create_node(CTX, Args &&...args) {
+inline node create_node(CTX, const SourceLocation &loc, Args &&...args) {
+    // A node created from a real token keeps that token's file; a synthetic
+    // node (with a zero location) inherits the file being parsed right now.
+    SourceLocation tagged = loc;
+    if (tagged.filename.empty()) tagged.filename = ctx.src_map.filename;
     return ctx.ast->emplace_node(
-        node_t::create<T>(std::forward<Args &&>(args)...)
+        node_t::create<T>(tagged, std::forward<Args &&>(args)...)
     );
 }
 
@@ -35,7 +44,11 @@ template <typename T> inline node create_kwd(CTX, str sv, char) {
 inline std::vector<node> create_list(node n) { return std::vector<node>{n}; }
 
 inline node make_root(CTX) {
+    // A nested (`#include`) parse reuses the root of the file that pulled the
+    // included one in, so all the files of an include chain share one tree.
+    if (ctx.include_depth > 0) return ctx.ast->get_root();
     auto root = ctx.ast->emplace_node(ast::node_t::create_root());
+    root->get_data().loc = CURRENT_LOC;
     ctx.ast->set_root(root);
     return root;
 }
@@ -169,8 +182,8 @@ inline node make_for(
     node body
 ) {
     auto res = create_node<types::For>(ctx, sv2loc(kw));
-    auto init_node = create_node<types::ForInit>(ctx, SourceLocation{});
-    auto step_node = create_node<types::ForStep>(ctx, SourceLocation{});
+    auto init_node = create_node<types::ForInit>(ctx, CURRENT_LOC);
+    auto step_node = create_node<types::ForStep>(ctx, CURRENT_LOC);
     ctx.ast->emplace_edge(res, init_node, types::For::INIT);
     if (cond.has_value()) {
         ctx.ast->emplace_edge(res, cond.value(), types::For::COND);
@@ -232,6 +245,22 @@ inline node add_subscript(CTX, node type, str sv, node expr, char) {
 
 inline node add_global_stmt(CTX, node root, node stmt) {
     ctx.ast->emplace_edge(root, stmt, root->forward_edges().size());
+    return root;
+}
+
+// `#include("file")` is a global statement that produces no AST node of its
+// own: it only suspends the current parse and parses the given file into the
+// same tree. The name and the file name are checked/resolved here, at parse
+// time.
+inline node
+add_include(CTX, node root, char, str name, char, str filename, char) {
+    if (name != "include") {
+        ctx.insert_error(
+            std::format("`#{}` is not allowed at global scope", name), name
+        );
+        return root;
+    }
+    ctx.include_file(types::StringLiteral(filename).value);
     return root;
 }
 

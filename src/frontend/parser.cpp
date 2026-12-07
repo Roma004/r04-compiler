@@ -1,5 +1,10 @@
+#include <algorithm>
+#include <filesystem>
+#include <format>
+#include <fstream>
 #include <iostream>
 #include <optional>
+#include <regex>
 
 #ifndef CTPG_TABLE_DATA
 #define CTPG_TABLE_DATA frontend_parser_table
@@ -170,6 +175,12 @@ rules(
     /** program is list of global statements */
     program()                     >>= make_root,
     program(program, global_stmt) >>= add_global_stmt,
+
+    /**
+     * `#include("file")` is a global statement: it is fully handled at parse
+     * time and does not add a node of its own to the tree.
+     */
+    program(program, '#', term::id, '(', term::str_literal, ')') >>= add_include,
 
     /**
      * global statement might be:
@@ -348,14 +359,117 @@ ctpg::parse_table &get_parse_table() noexcept {
 }
 
 bool ParserContext::parse() {
+    // `ctpg` prints its diagnostics without a file name. Capture them and
+    // prepend the name of the file being parsed, so a syntax error inside an
+    // included file is attributed to that file.
+    std::ostringstream diagnostics;
     auto res = p.context_parse(
         *this,
         ctpg::make_parse_table_view(),
         ctpg::parse_options{},
         ctpg::buffers::string_view_buffer(src_map.source.data()),
-        std::cerr
+        diagnostics
     );
-    return res.has_value();
+    const std::string captured = diagnostics.str();
+    if (!captured.empty()) {
+        std::string_view rest = captured;
+        while (!rest.empty()) {
+            const auto newline = rest.find('\n');
+            const std::string_view line = rest.substr(0, newline);
+            if (!line.empty()) {
+                if (!src_map.filename.empty())
+                    std::cerr << src_map.filename << ": ";
+                std::cerr << line << std::endl;
+            }
+            if (newline == std::string_view::npos) break;
+            rest.remove_prefix(newline + 1);
+        }
+    }
+
+    if (!res.has_value()) parse_failed = true;
+    return res.has_value() && !parse_failed;
+}
+
+std::filesystem::path resolve_source(
+    const std::filesystem::path &name, const std::filesystem::path &base_dir
+) {
+    std::filesystem::path path = name;
+    if (path.is_relative()) path = base_dir / path;
+    std::error_code ec;
+    path = std::filesystem::weakly_canonical(path, ec);
+    if (ec) path = std::filesystem::absolute(path, ec);
+    return path;
+}
+
+std::optional<std::string> read_source(const std::filesystem::path &path) {
+    std::ifstream fin(path);
+    if (!fin) return std::nullopt;
+
+    static const std::regex comment(R"(//[^\n]*)");
+    std::string source;
+    std::string line;
+    while (std::getline(fin, line))
+        source += std::regex_replace(line, comment, "") + '\n';
+    return source;
+}
+
+void ParserContext::include_file(std::string_view name) {
+    std::error_code ec;
+    auto try_dir =
+        [&](const std::filesystem::path &base) -> std::filesystem::path {
+        auto candidate = resolve_source(name, base);
+        if (std::filesystem::is_regular_file(candidate, ec) && !ec)
+            return candidate;
+        ec.clear();
+        return {};
+    };
+
+    // The directory of the file being parsed has the highest priority, then
+    // the `-I` directories are tried in the order they were given.
+    std::filesystem::path path = try_dir(include_dir);
+    if (path.empty()) {
+        for (const auto &dir : include_dirs) {
+            path = try_dir(dir);
+            if (!path.empty()) break;
+        }
+    }
+
+    if (path.empty()) {
+        insert_error(std::format("can not open file: {}", name), name);
+        parse_failed = true;
+        return;
+    }
+
+    const std::string key = path.string();
+
+    // A file whose parsing has already been started is skipped, which also
+    // keeps a chain of mutually including files from recursing forever.
+    if (std::ranges::find(parsed_files, key) != parsed_files.end()) return;
+    parsed_files.push_back(key);
+
+    auto source = read_source(path);
+    if (!source) {
+        insert_error(std::format("can not open file: {}", key), name);
+        parse_failed = true;
+        return;
+    }
+
+    included_sources.push_back(std::move(*source));
+
+    // Parse the included file with this context by suspending the current one:
+    // the source map and the directory of the file being parsed are swapped for
+    // the duration of the nested parse and restored afterwards.
+    SourceMap outer_map = std::move(src_map);
+    std::filesystem::path outer_dir = std::move(include_dir);
+
+    src_map = SourceMap(included_sources.back(), parsed_files.back());
+    include_dir = path.parent_path();
+    ++include_depth;
+    parse();
+    --include_depth;
+
+    include_dir = std::move(outer_dir);
+    src_map = std::move(outer_map);
 }
 
 }; // namespace frontend::parser

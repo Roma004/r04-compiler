@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include "backend/vm64_16/backend.hpp"
 #include "contract/builders.hpp"
@@ -24,12 +25,16 @@ constexpr const char *DEFAULT_TARGET_FILE = "target.cpp";
 void print_usage(std::string_view prog) {
     std::cout << "usage: " << prog
               << " [--syntax|--semantic|--hir|--mir|--target] "
-                 "[-o <target file>] <filename>"
+                 "[-o <target file>] [-I <include dir>]... <filename>"
               << std::endl;
 }
 
 Stage parse_args(
-    int argc, char **argv, const char *&filename, const char *&target_file
+    int argc,
+    char **argv,
+    const char *&filename,
+    const char *&target_file,
+    std::vector<std::string> &include_dirs
 ) {
     Stage stage = Stage::Complete;
     filename = nullptr;
@@ -55,6 +60,15 @@ Stage parse_args(
                 std::exit(2);
             }
             target_file = argv[++i];
+        } else if (arg == "-I" || arg == "--include") {
+            if (i + 1 >= argc) {
+                std::cerr << "missing argument for " << arg << std::endl;
+                print_usage(argv[0]);
+                std::exit(2);
+            }
+            include_dirs.emplace_back(argv[++i]);
+        } else if (arg.starts_with("-I") && arg.size() > 2) {
+            include_dirs.emplace_back(arg.substr(2));
         } else if (arg == "--help" || arg == "-h") {
             print_usage(argv[0]);
             std::exit(0);
@@ -153,13 +167,16 @@ void write_mir(
 }
 
 int do_compile(
-    Stage stage, const std::string &filename, const std::string &target_file
+    Stage stage,
+    const std::string &filename,
+    const std::string &target_file,
+    const std::vector<std::string> &include_dirs
 ) {
 #define STAGE(st) \
     if (stage < Stage::st) return 0;
 
     STAGE(Syntax);
-    auto ctx = contract::parse(filename);
+    auto ctx = contract::parse(filename, include_dirs);
     if (!ctx) return 1;
     write_ast(*(ctx->ast), "ast_syntax.dot");
 
@@ -199,10 +216,11 @@ int do_compile(
 int main(int argc, char **argv) {
     const char *filename = nullptr;
     const char *target_file = nullptr;
-    Stage stage = parse_args(argc, argv, filename, target_file);
+    std::vector<std::string> include_dirs;
+    Stage stage = parse_args(argc, argv, filename, target_file, include_dirs);
 
     try {
-        return do_compile(stage, filename, target_file);
+        return do_compile(stage, filename, target_file, include_dirs);
     } catch (const helpers::assertion_error &e) {
         std::cerr << e.what() << std::endl;
         e.trace().print(std::cerr);
