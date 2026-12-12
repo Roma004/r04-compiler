@@ -18,4 +18,6 @@ std::unique_ptr<hir::TranslationUnit> make_hir(const frontend::ast::Ast &);
 std::unique_ptr<mir::TranslationUnit>
 make_mir(const hir::TranslationUnit &unit);
 
+void optimize_hir(hir::TranslationUnit &unit);
+
 }; // namespace contract

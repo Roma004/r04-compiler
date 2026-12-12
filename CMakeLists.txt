@@ -149,7 +149,10 @@ foreach(source IN LISTS TARGET_PROGRAMS)
 
     add_custom_command(
         OUTPUT ${generated}
-        COMMAND $<TARGET_FILE:${COMPILER}> --target ${source} -o ${generated}
+        COMMAND $<TARGET_FILE:${COMPILER}>
+            --target ${source}
+            -I ${PROJECT_SOURCE_DIR}/lib/r04/include
+            -o ${generated}
         DEPENDS ${COMPILER} ${source}
         WORKING_DIRECTORY ${work_dir}
         COMMENT "generating a target program from ${name}.r04"

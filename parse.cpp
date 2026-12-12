@@ -16,115 +16,118 @@
 #include "contract/mir/mir.hpp"
 #include "frontend/ast/ast.hpp"
 #include "frontend/parser/context.hpp"
+#include "optimize/generic.hpp"
 #include "tools/macro_template.hpp"
 
 enum class Stage { Syntax, Semantic, HIR, MIR, Target, Complete };
 
+// Name of the file the target program is generated into unless `-o` is given.
+constexpr const char *DEFAULT_TARGET_FILE = "target.cpp";
+
 // Paths the intermediate representations are written to. An empty path means
 // that no diagnostics are emitted for the corresponding stage.
-struct DiagnosticFiles {
+struct parse_args_context {
+    std::string source_file = "";
+    std::string target_file = DEFAULT_TARGET_FILE;
+
     std::string syntax_ast;
     std::string semantic_ast;
     std::string hir;
     std::string mir;
-};
+    std::string hir_cfg;
 
-// Name of the file the target program is generated into unless `-o` is given.
-constexpr const char *DEFAULT_TARGET_FILE = "target.cpp";
+    std::vector<std::string> include_dirs;
 
-void print_usage(std::string_view prog) {
-    std::cout << "usage: " << prog
-              << " [--syntax|--semantic|--hir|--mir|--target] "
-                 "[-o <target file>] [-I <include dir>]... "
-                 "[--dump-syntax-ast <file>] [--dump-semantic-ast <file>] "
-                 "[--dump-hir <file>] [--dump-mir <file>] <filename>"
-              << std::endl;
-}
+    bool optimize = false;
 
-// Returns the value that follows option `option` on the command line, advancing
-// `i` past it. Exits with a usage error when the value is missing.
-const char *
-take_argument(int argc, char **argv, int &i, std::string_view option) {
-    if (i + 1 >= argc) {
-        std::cerr << "missing argument for " << option << std::endl;
-        print_usage(argv[0]);
-        std::exit(2);
+    void print_usage(std::string_view prog) {
+        std::cout << "usage: " << prog
+                  << " [--syntax|--semantic|--hir|--mir|--target] "
+                     "[-o <target file>] [-I <include dir>]... "
+                     "[--dump-syntax-ast <file>] [--dump-semantic-ast <file>] "
+                     "[--dump-hir-cfg <file>] "
+                     "[--dump-hir <file>] [--dump-mir <file>] <filename>"
+                  << std::endl;
     }
-    return argv[++i];
-}
 
-Stage parse_args(
-    int argc,
-    char **argv,
-    const char *&filename,
-    const char *&target_file,
-    std::vector<std::string> &include_dirs,
-    DiagnosticFiles &diagnostic_files
-) {
-    Stage stage = Stage::Complete;
-    filename = nullptr;
-    target_file = DEFAULT_TARGET_FILE;
-
-    for (int i = 1; i < argc; ++i) {
-        std::string_view arg = argv[i];
-
-        if (arg == "--syntax") {
-            stage = Stage::Syntax;
-        } else if (arg == "--semantic") {
-            stage = Stage::Semantic;
-        } else if (arg == "--hir") {
-            stage = Stage::HIR;
-        } else if (arg == "--mir" || arg == "--lir") {
-            stage = Stage::MIR;
-        } else if (arg == "--target") {
-            stage = Stage::Target;
-        } else if (arg == "--dump-syntax-ast") {
-            diagnostic_files.syntax_ast = take_argument(argc, argv, i, arg);
-        } else if (arg == "--dump-semantic-ast") {
-            diagnostic_files.semantic_ast = take_argument(argc, argv, i, arg);
-        } else if (arg == "--dump-hir") {
-            diagnostic_files.hir = take_argument(argc, argv, i, arg);
-        } else if (arg == "--dump-mir") {
-            diagnostic_files.mir = take_argument(argc, argv, i, arg);
-        } else if (arg == "-o" || arg == "--output") {
-            if (i + 1 >= argc) {
-                std::cerr << "missing argument for " << arg << std::endl;
-                print_usage(argv[0]);
-                std::exit(2);
-            }
-            target_file = argv[++i];
-        } else if (arg == "-I" || arg == "--include") {
-            if (i + 1 >= argc) {
-                std::cerr << "missing argument for " << arg << std::endl;
-                print_usage(argv[0]);
-                std::exit(2);
-            }
-            include_dirs.emplace_back(argv[++i]);
-        } else if (arg.starts_with("-I") && arg.size() > 2) {
-            include_dirs.emplace_back(arg.substr(2));
-        } else if (arg == "--help" || arg == "-h") {
+    const char *
+    take_argument(int argc, char **argv, int &i, std::string_view option) {
+        if (i + 1 >= argc) {
+            std::cerr << "missing argument for " << option << std::endl;
             print_usage(argv[0]);
-            std::exit(0);
-        } else if (!arg.empty() && arg[0] == '-') {
-            std::cerr << "unknown option: " << arg << std::endl;
-            print_usage(argv[0]);
-            std::exit(3);
-        } else if (filename == nullptr) {
-            filename = argv[i];
-        } else {
-            std::cerr << "unexpected argument: " << arg << std::endl;
-            print_usage(argv[0]);
-            std::exit(4);
+            std::exit(2);
         }
+        return argv[++i];
     }
 
-    if (filename == nullptr) {
-        print_usage(argv[0]);
-        std::exit(5);
-    }
+    Stage parse_args(int argc, char **argv) {
+        Stage stage = Stage::Complete;
 
-    return stage;
-}
+        for (int i = 1; i < argc; ++i) {
+            std::string_view arg = argv[i];
+
+            if (arg == "--syntax") {
+                stage = Stage::Syntax;
+            } else if (arg == "--semantic") {
+                stage = Stage::Semantic;
+            } else if (arg == "--hir") {
+                stage = Stage::HIR;
+            } else if (arg == "--mir" || arg == "--lir") {
+                stage = Stage::MIR;
+            } else if (arg == "--target") {
+                stage = Stage::Target;
+            } else if (arg == "--optimize") {
+                optimize = true;
+            } else if (arg == "--dump-syntax-ast") {
+                syntax_ast = take_argument(argc, argv, i, arg);
+            } else if (arg == "--dump-semantic-ast") {
+                semantic_ast = take_argument(argc, argv, i, arg);
+            } else if (arg == "--dump-hir") {
+                hir = take_argument(argc, argv, i, arg);
+            } else if (arg == "--dump-mir") {
+                mir = take_argument(argc, argv, i, arg);
+            } else if (arg == "--dump-hir-cfg") {
+                hir_cfg = take_argument(argc, argv, i, arg);
+            } else if (arg == "-o" || arg == "--output") {
+                if (i + 1 >= argc) {
+                    std::cerr << "missing argument for " << arg << std::endl;
+                    print_usage(argv[0]);
+                    std::exit(2);
+                }
+                target_file = argv[++i];
+            } else if (arg == "-I" || arg == "--include") {
+                if (i + 1 >= argc) {
+                    std::cerr << "missing argument for " << arg << std::endl;
+                    print_usage(argv[0]);
+                    std::exit(2);
+                }
+                include_dirs.emplace_back(argv[++i]);
+            } else if (arg.starts_with("-I") && arg.size() > 2) {
+                include_dirs.emplace_back(arg.substr(2));
+            } else if (arg == "--help" || arg == "-h") {
+                print_usage(argv[0]);
+                std::exit(0);
+            } else if (!arg.empty() && arg[0] == '-') {
+                std::cerr << "unknown option: " << arg << std::endl;
+                print_usage(argv[0]);
+                std::exit(3);
+            } else if (source_file.empty()) {
+                source_file = argv[i];
+            } else {
+                std::cerr << "unexpected argument: " << arg << std::endl;
+                print_usage(argv[0]);
+                std::exit(4);
+            }
+        }
+
+        if (source_file.empty()) {
+            print_usage(argv[0]);
+            std::exit(5);
+        }
+
+        return stage;
+    }
+};
 
 void write_ast(frontend::ast::Ast &ast, const std::string &filename) {
     std::fstream fout;
@@ -143,6 +146,24 @@ void write_ast(frontend::ast::Ast &ast, const std::string &filename) {
             return {{"label", ast.repr_edge(e)}};
         }
     );
+    fout.close();
+}
+
+void write_hir_cfg(
+    contract::hir::TranslationUnit &unit, const std::string &filename
+) {
+    std::fstream fout;
+    fout.open(filename, std::ios_base::out);
+    auto cfg = unit.make_cfg();
+    auto dot = cfg->make_dot();
+    for (auto &fn : unit.functions) {
+        auto &cfg_fn = cfg->get_function(fn.get_id());
+        contract::hir::Diff diff;
+        optimize::generic::remove_unreachable(cfg_fn, diff);
+        optimize::generic::strip_labels(cfg_fn, diff);
+        cfg_fn.make_subgraph(dot, diff);
+    }
+    dot.output(fout);
     fout.close();
 }
 
@@ -216,45 +237,39 @@ void write_mir(
     fout.close();
 }
 
-int do_compile(
-    Stage stage,
-    const std::string &filename,
-    const std::string &target_file,
-    const std::vector<std::string> &include_dirs,
-    const DiagnosticFiles &diagnostic_files
-) {
+int do_compile(Stage stage, parse_args_context &parse_ctx) {
 #define STAGE(st) \
     if (stage < Stage::st) return 0;
 
     STAGE(Syntax);
-    auto ctx = contract::parse(filename, include_dirs);
+    auto ctx = contract::parse(parse_ctx.source_file, parse_ctx.include_dirs);
     if (!ctx) return 1;
-    if (!diagnostic_files.syntax_ast.empty())
-        write_ast(*(ctx->ast), diagnostic_files.syntax_ast);
+    if (!parse_ctx.syntax_ast.empty())
+        write_ast(*(ctx->ast), parse_ctx.syntax_ast);
 
     STAGE(Semantic);
     auto ast = contract::make_ast(*ctx);
     if (!ast) return 1;
-    if (!diagnostic_files.semantic_ast.empty())
-        write_ast(*ast, diagnostic_files.semantic_ast);
+    if (!parse_ctx.semantic_ast.empty())
+        write_ast(*ast, parse_ctx.semantic_ast);
 
     STAGE(HIR);
     auto hir_unit = contract::make_hir(*ast);
     if (!hir_unit) return 1;
-    if (!diagnostic_files.hir.empty())
-        write_hir(*hir_unit, diagnostic_files.hir);
+    if (parse_ctx.optimize) contract::optimize_hir(*hir_unit);
+    if (!parse_ctx.hir.empty()) write_hir(*hir_unit, parse_ctx.hir);
+    if (!parse_ctx.hir_cfg.empty()) write_hir_cfg(*hir_unit, parse_ctx.hir_cfg);
 
     STAGE(MIR);
     auto mir_unit = contract::make_mir(*hir_unit);
     if (!mir_unit) return 1;
-    if (!diagnostic_files.mir.empty())
-        write_mir(*mir_unit, diagnostic_files.mir);
+    if (!parse_ctx.mir.empty()) write_mir(*mir_unit, parse_ctx.mir);
 
     STAGE(Target);
-    std::ofstream target(target_file);
+    std::ofstream target(parse_ctx.target_file);
     if (!target)
         throw std::runtime_error(
-            std::format("cannot open `{}` for writing", target_file)
+            std::format("cannot open `{}` for writing", parse_ctx.target_file)
         );
 
     // The target platform is selected by the concrete backend class.
@@ -272,17 +287,14 @@ int main(int argc, char **argv) {
     const char *filename = nullptr;
     const char *target_file = nullptr;
     std::vector<std::string> include_dirs;
-    DiagnosticFiles diagnostic_files;
-    Stage stage = parse_args(
-        argc, argv, filename, target_file, include_dirs, diagnostic_files
-    );
+    parse_args_context parse_ctx;
+
+    Stage stage = parse_ctx.parse_args(argc, argv);
 
     try {
-        return do_compile(
-            stage, filename, target_file, include_dirs, diagnostic_files
-        );
+        return do_compile(stage, parse_ctx);
     } catch (const helpers::assertion_error &e) {
-        std::cerr << e.what() << std::endl;
+        std::cerr << e.message() << std::endl;
         e.trace().print(std::cerr);
         return 1;
     }

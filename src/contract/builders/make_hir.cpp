@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstdint>
+#include <iostream>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -11,12 +12,14 @@
 #include <vector>
 
 #include "contract/builders.hpp"
+#include "contract/hir/content.hpp"
 #include "contract/hir/hir.hpp"
 #include "contract/hir/operations.hpp"
 #include "contract/hir/value.hpp"
 #include "contract/type_info.hpp"
 #include "frontend/ast/ast.hpp"
 #include "frontend/ast/types.hpp"
+#include "tools/graph.hpp"
 #include "tools/macro_template.hpp"
 
 namespace contract {
@@ -203,6 +206,10 @@ struct context {
     const TypeTable &types;
     hir::FunctionData *fn = nullptr;
 
+    hir::CFG cfg;
+
+    std::vector<std::string> errors;
+
     std::vector<Value> break_stack;
     std::vector<Value> continue_stack;
     std::unordered_map<const node_t *, Value> decls;
@@ -229,6 +236,8 @@ struct context {
     Value write_value(Value p);
     Value addr_of_value(Value p);
     Value deref_value(Value ptr);
+
+    void analyse_returns();
 
     template <typename OpT> void push_op(OpT op);
     template <typename OpT, typename... Args>
@@ -442,7 +451,49 @@ void context::lower_function(node n) {
 
     lower_stmt(get_node(n, types::Function::BODY));
 
+    analyse_returns();
+
     fn = nullptr;
+}
+
+void context::analyse_returns() {
+    auto &cfg_fn = cfg.add_function(*fn);
+
+    using cfg_node = hir::CFG::node;
+    using cfg_edge = hir::CFG::edge;
+
+    hir::Diff diff;
+
+    cfg.traverse<tools::graph::DFS, tools::graph::FORWARD>(
+        cfg_fn.start,
+        [&cfg_fn,
+         &diff,
+         this](cfg_node, cfg_edge, cfg_node nd, bool visited) -> bool {
+            if (visited) return true;
+
+            if (nd->forward_edges().empty() && nd != cfg_fn.end) {
+                if (fn->return_type.is_void(types)) {
+                    diff.insert_op(
+                        nd->get_data().end_pos, hir::Operation{ops::Return{}}
+                    );
+                } else {
+                    errors.push_back(
+                        std::format(
+                            "Control flow does not reach the end of non-void "
+                            "function `{}`",
+                            fn->get_name()
+                        )
+                    );
+                }
+            }
+
+            return true;
+        }
+    );
+
+    if (!diff.empty()) diff.apply(*fn);
+
+    cfg.remove_function(fn->get_id());
 }
 
 void context::lower_stmt(node n) {
@@ -996,6 +1047,12 @@ std::unique_ptr<contract::hir::TranslationUnit> make_hir(const Ast &ast) {
     unit->type_table = &ast.types;
     context ctx(*unit, ast.types);
     ctx.build(ast);
+    if (!ctx.errors.empty()) {
+        for (auto &msg : ctx.errors) {
+            std::cerr << "Semantinc Error: `" << msg << "`" << std::endl;
+        }
+        return nullptr;
+    }
     return unit;
 }
 
