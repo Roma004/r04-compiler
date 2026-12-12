@@ -213,7 +213,8 @@ class orgraph_t {
         std::ostream &out,
         const helpers::DOTList &node_attrs,
         NodeConv nc,
-        EdgeConv ec
+        EdgeConv ec,
+        const helpers::DOTList &graph_attrs = {}
     ) const;
 
   private:
@@ -309,7 +310,7 @@ template <typename... Args>
     requires(std::constructible_from<edge_data, Args...>
              && !std::is_same_v<edge_data, empty>)
 GRAPH_EDGE::edge_t(node_iter source, node_iter target, Args &&...args) :
-    data(std::forward<Args...>(args...)), source_node(source),
+    data(std::forward<Args>(args)...), source_node(source),
     target_node(target) {}
 
 GRAPH_TEMPLATE
@@ -360,7 +361,7 @@ template <typename... Args>
     requires(std::constructible_from<node_data, Args...>
              && !std::is_same_v<node_data, empty>)
 GRAPH_NODE::node_t(Args &&...args) :
-    data(std::forward<Args &&...>(args...)), backward_list(), forward_list() {}
+    data(std::forward<Args>(args)...), backward_list(), forward_list() {}
 
 GRAPH_TEMPLATE
 template <typename... Args>
@@ -440,7 +441,7 @@ GRAPH_TEMPLATE
 template <typename... Args>
     requires std::constructible_from<node_data, Args...>
 typename GRAPH::node_iter GRAPH::emplace_node(Args &&...args) {
-    return nodes_list.emplace(std::forward<Args &&>(args)...);
+    return nodes_list.emplace(std::forward<Args>(args)...);
 }
 
 GRAPH_TEMPLATE
@@ -464,7 +465,7 @@ GRAPH::emplace_edge(node_iter source, node_iter target, Args &&...args) {
 
     // if not, create new edge and add it into edges lists of from and to
     edge_iter edge =
-        edges_list.emplace(source, target, std::forward<Args &&>(args)...);
+        edges_list.emplace(source, target, std::forward<Args>(args)...);
 
     source->forward_list.emplace_back(edge);
     target->backward_list.emplace_back(edge);
@@ -656,7 +657,8 @@ void GRAPH::to_dot(
     std::ostream &out,
     const helpers::DOTList &node_attrs,
     NodeConv nc,
-    EdgeConv ec
+    EdgeConv ec,
+    const helpers::DOTList &graph_attrs
 ) const {
     static_assert(helpers::DOTConverter<typename GRAPH::node_iter, NodeConv>);
     static_assert(helpers::DOTConverter<typename GRAPH::edge_iter, EdgeConv>);
@@ -671,6 +673,11 @@ void GRAPH::to_dot(
     };
 
     out << "digraph {\n";
+
+    if (!graph_attrs.empty()) {
+        out << "graph ";
+        output_attrs(graph_attrs);
+    }
 
     if (!node_attrs.empty()) {
         out << "node ";

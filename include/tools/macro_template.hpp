@@ -21,6 +21,8 @@
 
 #define FOR_EACH_ONE(pref, suf, name) pref##name##suf
 
+#define TYPEOF(asd) std::decay_t<decltype(asd)>
+
 // clang-format off
 #define FE_1(P, S, x)      FOR_EACH_ONE(P, S, x)
 #define FE_2(P, S, x, ...) FOR_EACH_ONE(P, S, x), FE_1 (P, S, __VA_ARGS__)
@@ -179,6 +181,23 @@ inline std::string dot_escape(std::string_view s) {
     return out;
 }
 
+// Escape a string for an HTML-like DOT label (see the "html" key in
+// `helpers::dot_attrs`).
+inline std::string dot_html_escape(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        switch (c) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            default: out += c; break;
+        }
+    }
+    return out;
+}
+
 struct StringHash {
     using is_transparent = void;
 
@@ -197,6 +216,41 @@ inline std::string to_lower_str(std::string_view sv) {
     for (auto &c : out) c = std::tolower(c);
     return out;
 }
+
+/**
+ * @brief Range over the objects the stored iterators point to
+ *
+ * `to_dot` requires a view of nodes and edges themselves (it takes their
+ * addresses and calls `source()`/`target()` on edges), while the CFG keeps
+ * vectors of iterators, so the iterators are dereferenced by this adaptor.
+ */
+template <typename Container> struct indirect_range {
+    Container container;
+
+    struct iterator {
+        typename Container::const_iterator it;
+
+        auto &operator*() const { return **it; }
+        auto *operator->() const { return &**it; }
+
+        iterator &operator++() {
+            ++it;
+            return *this;
+        }
+
+        iterator operator++(int) {
+            iterator copy = *this;
+            ++it;
+            return copy;
+        }
+
+        bool operator==(const iterator &other) const { return it == other.it; }
+        bool operator!=(const iterator &other) const { return it != other.it; }
+    };
+
+    iterator begin() const { return {container.begin()}; }
+    iterator end() const { return {container.end()}; }
+};
 
 } // namespace helpers
 
