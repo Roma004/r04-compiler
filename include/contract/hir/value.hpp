@@ -13,17 +13,26 @@ namespace contract::hir {
 
 // typed reference to the HIR object
 struct Value {
-    enum class Kind : uint8_t { object, constant, label, function };
-    unsigned id = 0;
-    Kind kind = Kind::object;
-    bool is_direct = true;
+    enum class Kind : uint8_t { obj, cst, tmp, func, label, global };
+    constexpr const static inline uint16_t no_version = -1;
 
-    static Value obj(unsigned i, bool is_direct) {
-        return {i, Kind::object, is_direct};
+    unsigned id = 0;
+    uint16_t version = no_version;
+    Kind kind = Kind::tmp;
+
+    Value() = default;
+    Value(unsigned i, uint16_t ver, Kind k) noexcept :
+        id(i), version(ver), kind(k) {}
+    Value(unsigned i, Kind k) noexcept : id(i), kind(k) {}
+
+    static Value obj(unsigned i, uint16_t version = no_version) {
+        return {i, version, Kind::obj};
     }
-    static Value cst(unsigned i) { return {i, Kind::constant}; }
-    static Value lbl(unsigned i) { return {i, Kind::label}; }
-    static Value fn(unsigned i) { return {i, Kind::function}; }
+    static Value cst(unsigned i) { return {i, no_version, Kind::cst}; }
+    static Value tmp(unsigned i) { return {i, no_version, Kind::tmp}; }
+    static Value fn(unsigned i) { return {i, no_version, Kind::func}; }
+    static Value label(unsigned i) { return {i, no_version, Kind::label}; }
+    static Value global(unsigned i) { return {i, no_version, Kind::global}; }
 
     // An object is identified by the id alone: the kind is determined by the
     // content the id indexes, and `is_direct` only tells whether the same
@@ -35,10 +44,12 @@ struct Value {
 
     static std::string strkind(Kind kind) {
         switch (kind) {
-        case Kind::constant: return "constant";
+        case Kind::cst: return "constant";
         case Kind::label: return "label";
-        case Kind::function: return "function";
-        case Kind::object: return "object";
+        case Kind::func: return "function";
+        case Kind::obj: return "object";
+        case Kind::global: return "global";
+        case Kind::tmp: return "temporary";
         default: return std::format("<invalid kind {}>", (uint8_t)kind);
         }
     };
@@ -51,6 +62,20 @@ struct Value {
             strkind(kind),
             strkind(k)
         );
+    }
+
+    std::string repr() const {
+        switch (kind) {
+        case Kind::obj:
+            if (version == no_version) return "o" + std::to_string(id);
+            return "o" + std::to_string(id) + "_" + std::to_string(version);
+        case Kind::cst: return "c" + std::to_string(id);
+        case Kind::tmp: return "t" + std::to_string(id);
+        case Kind::func: return "f" + std::to_string(id);
+        case Kind::label: return "L" + std::to_string(id);
+        case Kind::global: return "g" + std::to_string(id);
+        }
+        return "???";
     }
 };
 
@@ -67,16 +92,7 @@ template <> struct std::formatter<contract::hir::Value, char> {
 
     template <typename Ctx>
     auto format(const contract::hir::Value &v, Ctx &ctx) const {
-        const char *prefix = "o";
-        const char *dir_prefix = "*";
-        switch (v.kind) {
-        case contract::hir::Value::Kind::object: prefix = "o"; break;
-        case contract::hir::Value::Kind::constant: prefix = "c"; break;
-        case contract::hir::Value::Kind::label: prefix = "L"; break;
-        case contract::hir::Value::Kind::function: prefix = "f"; break;
-        }
-        if (v.is_direct) dir_prefix = "";
-        return std::format_to(ctx.out(), "{}{}{}", dir_prefix, prefix, v.id);
+        return std::format_to(ctx.out(), "{}", v.repr());
     }
 };
 

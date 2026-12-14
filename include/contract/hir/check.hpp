@@ -13,6 +13,7 @@ namespace contract::hir::check {
 
 struct skip {};
 struct is_pointer_t {};
+struct is_function_pointer_t {};
 struct is_array_t {};
 struct is_integer_t {};
 struct is_void_t {};
@@ -33,6 +34,7 @@ struct is_ptr_to_elem_t {
 using any = std::variant<
     skip,
     is_pointer_t,
+    is_function_pointer_t,
     is_array_t,
     is_integer_t,
     is_void_t,
@@ -43,13 +45,12 @@ using any = std::variant<
     is_ptr_to_t,
     is_ptr_to_elem_t>;
 
-// wildcard for arguments that may hold any kind of value, e.g. both an object
-// and a function reference
-struct any_kind {};
+struct read_value {};
+struct write_value {};
 
 struct ArgCheck {
     Value v;
-    std::variant<Value::Kind, any_kind> kind;
+    std::variant<Value::Kind, read_value, write_value> kind;
     any chk;
     std::string_view name;
 };
@@ -75,6 +76,7 @@ namespace contract::hir {
 
 inline constexpr check::skip any{};
 inline constexpr check::is_pointer_t is_pointer{};
+inline constexpr check::is_function_pointer_t is_function_pointer{};
 inline constexpr check::is_array_t is_array{};
 inline constexpr check::is_integer_t is_integer{};
 inline constexpr check::is_struct_t is_struct{};
@@ -84,6 +86,6 @@ inline check::is_same_as_t same(Value v) { return {v}; }
 inline check::is_ptr_to_t ptr_to(Value v) { return {v}; }
 inline check::is_ptr_to_elem_t ptr_to_elem(Value v) { return {v}; }
 
-enum class access : uint8_t { read, write };
+enum class access : uint8_t { read, write, no };
 
 } // namespace contract::hir

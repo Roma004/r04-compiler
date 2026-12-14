@@ -51,6 +51,13 @@ void check_type(
                         pre,
                         t.repr(tt)
                     );
+                } else if constexpr (std::is_same_v<T, is_function_pointer_t>) {
+                    DEBUG_ASSERT_FORMAT(
+                        t.is_pointer(tt) && t.pointee_type(tt).is_function(tt),
+                        "{} type `{}` expected to be a pointer to a function",
+                        pre,
+                        t.repr(tt)
+                    );
                 } else if constexpr (std::is_same_v<T, is_array_t>) {
                     DEBUG_ASSERT_FORMAT(
                         t.is_array(tt),
@@ -134,10 +141,27 @@ void check_all(
     std::string_view top
 ) {
     for (auto &a : args) {
-        if (const auto *kind = std::get_if<Value::Kind>(&a.kind))
-            a.v.check_is(
-                *kind, std::string(top) + ": `" + std::string(a.name) + "` "
+        const std::string pre =
+            std::string(top) + ": `" + std::string(a.name) + "` ";
+        if (const auto *kind = std::get_if<Value::Kind>(&a.kind)) {
+            a.v.check_is(*kind, pre);
+        } else if (std::holds_alternative<read_value>(a.kind)) {
+            const bool readable = a.v.kind == Value::Kind::obj
+                               || a.v.kind == Value::Kind::cst
+                               || a.v.kind == Value::Kind::tmp
+                               || a.v.kind == Value::Kind::global
+                               || a.v.kind == Value::Kind::func;
+            DEBUG_ASSERT_FORMAT(
+                readable, "{} value `{}` is not readable", pre, a.v
             );
+        } else if (std::holds_alternative<write_value>(a.kind)) {
+            const bool writable = a.v.kind == Value::Kind::obj
+                               || a.v.kind == Value::Kind::tmp
+                               || a.v.kind == Value::Kind::global;
+            DEBUG_ASSERT_FORMAT(
+                writable, "{} value `{}` is not writable", pre, a.v
+            );
+        }
         check_type(a.chk, a.v, unit, top, a.name);
     }
 }

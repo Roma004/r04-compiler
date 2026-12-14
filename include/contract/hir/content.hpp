@@ -18,12 +18,12 @@ inline std::array<optimize::LabelId, 2> jump_to(const Branch &ins) {
 }
 
 inline void set_jump(Branch &ins, optimize::LabelId label, bool cond) {
-    if (cond == true) ins.true_label = Value::lbl(label);
-    else ins.false_label = Value::lbl(label);
+    if (cond == true) ins.true_label = Value::label(label);
+    else ins.false_label = Value::label(label);
 }
 
 inline void set_jump(Jump &ins, optimize::LabelId label, bool cond) {
-    ins.label = Value::lbl(label);
+    ins.label = Value::label(label);
 }
 
 inline std::optional<optimize::FunctionId> call_of(const Call &) {
@@ -36,16 +36,7 @@ inline bool ret_of(const Return &) { return true; }
 
 namespace contract::hir {
 
-#define HIR_INSTRUCTION_TYPES                                                 \
-    ops::Add, ops::Sub, ops::Mul, ops::Div, ops::Mod, ops::And, ops::Or,      \
-        ops::Xor, ops::Shl, ops::Shr, ops::Neg, ops::Not, ops::Inv, ops::Eq,  \
-        ops::Ne, ops::Lt, ops::Le, ops::Gt, ops::Ge, ops::Const, ops::Assign, \
-        ops::AddrOf, ops::ElemPtr, ops::FieldPtr, ops::Cast, ops::Label,      \
-        ops::Jump, ops::Branch, ops::Call, ops::Return, ops::Syscall
-
-// clang-format off
 using OpVariant = std::variant<HIR_INSTRUCTION_TYPES>;
-// clang-format on
 
 struct Operation {
     OpVariant op;

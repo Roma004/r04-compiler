@@ -23,6 +23,9 @@
 
 #define TYPEOF(asd) std::decay_t<decltype(asd)>
 
+#define UNWRAP_CALL(...) __VA_ARGS__
+#define UNWRAP(args)     UNWRAP_CALL args
+
 // clang-format off
 #define FE_1(P, S, x)      FOR_EACH_ONE(P, S, x)
 #define FE_2(P, S, x, ...) FOR_EACH_ONE(P, S, x), FE_1 (P, S, __VA_ARGS__)
@@ -99,7 +102,7 @@
     _11, _12, _13, _14, _15, _16, _17, _18, _19, _20, \
     N, ...                                            \
 ) N
-// clang-fromat on
+// clang-format on
 
 #define CAT(a, b)  CAT_(a, b)
 #define CAT_(a, b) a##b
@@ -107,42 +110,38 @@
 #define FOR_EACH(pref, suf, ...) \
     CAT(FE_, NARG(__VA_ARGS__))(pref, suf, __VA_ARGS__)
 
-#define FOR_EACH_CALL(fn, ...) \
-    CAT(FC_, NARG(__VA_ARGS__))(fn, __VA_ARGS__)
-
-#define FOR_EACH_STMT(fn, ...) \
-    CAT(FS_, NARG(__VA_ARGS__))(fn, __VA_ARGS__)
-
+#define FOR_EACH_CALL(fn, ...) CAT(FC_, NARG(__VA_ARGS__))(fn, __VA_ARGS__)
+#define FOR_EACH_STMT(fn, ...) CAT(FS_, NARG(__VA_ARGS__))(fn, __VA_ARGS__)
 
 #ifdef NDEBUG
-    #define DEBUG_ASSERT(cond) ((void)0)
-    #define DEBUG_ASSERT_MSG(cond, msg) ((void)0)
+#define DEBUG_ASSERT(cond)          ((void)0)
+#define DEBUG_ASSERT_MSG(cond, msg) ((void)0)
 #else
-    #define DEBUG_ASSERT(cond) \
-        do { \
-            if (!(cond)) { \
-                throw helpers::assertion_error( \
-                    std::string("Assertion failed: ") + #cond \
-                ); \
-            } \
-        } while (false)
-    #define DEBUG_ASSERT_FORMAT(cond, msg, ...) \
-        do { \
-            if (!(cond)) { \
-                throw helpers::assertion_error( \
-                    std::string("Assertion failed: ") + #cond \
-                    + " with message: " + std::format(msg, __VA_ARGS__) \
-                ); \
-            } \
-        } while (false)
+#define DEBUG_ASSERT(cond)                                \
+    do {                                                  \
+        if (!(cond)) {                                    \
+            throw helpers::assertion_error(               \
+                std::string("Assertion failed: ") + #cond \
+            );                                            \
+        }                                                 \
+    } while (false)
+#define DEBUG_ASSERT_FORMAT(cond, msg, ...)                         \
+    do {                                                            \
+        if (!(cond)) {                                              \
+            throw helpers::assertion_error(                         \
+                std::string("Assertion failed: ") + #cond           \
+                + " with message: " + std::format(msg, __VA_ARGS__) \
+            );                                                      \
+        }                                                           \
+    } while (false)
 #endif
 
 namespace helpers {
 
 class assertion_error : public cpptrace::logic_error {
-public:
-    explicit assertion_error(const std::string& msg)
-        : cpptrace::logic_error(const_cast<std::string &&>(msg)) {}
+  public:
+    explicit assertion_error(const std::string &msg) :
+        cpptrace::logic_error(const_cast<std::string &&>(msg)) {}
 };
 
 using std::to_string;
@@ -169,13 +168,13 @@ inline std::string dot_escape(std::string_view s) {
     out.reserve(s.size() + s.size() / 8);
     for (char c : s) {
         switch (c) {
-            case '\\': out += "\\\\"; break;
-            case '"':  out += "\\\""; break;
-            case '\n': out += "\\n";  break;
-            case '\r': out += "\\r";  break;
-            case '<': out += "\\<";   break;
-            case '>': out += "\\>";   break;
-            default:   out += c;      break;
+        case '\\': out += "\\\\"; break;
+        case '"': out += "\\\""; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '<': out += "\\<"; break;
+        case '>': out += "\\>"; break;
+        default: out += c; break;
         }
     }
     return out;
@@ -188,11 +187,11 @@ inline std::string dot_html_escape(std::string_view s) {
     out.reserve(s.size());
     for (char c : s) {
         switch (c) {
-            case '&': out += "&amp;"; break;
-            case '<': out += "&lt;"; break;
-            case '>': out += "&gt;"; break;
-            case '"': out += "&quot;"; break;
-            default: out += c; break;
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': out += "&quot;"; break;
+        default: out += c; break;
         }
     }
     return out;
@@ -207,9 +206,8 @@ struct StringHash {
 };
 
 template <typename ValueT>
-using string_map = std::unordered_map<
-    std::string, ValueT, StringHash, std::equal_to<>
->;
+using string_map =
+    std::unordered_map<std::string, ValueT, StringHash, std::equal_to<>>;
 
 inline std::string to_lower_str(std::string_view sv) {
     std::string out(sv);

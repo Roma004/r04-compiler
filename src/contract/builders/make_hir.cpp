@@ -1,8 +1,7 @@
 #include <algorithm>
-#include <concepts>
 #include <cstdint>
+#include <format>
 #include <iostream>
-#include <limits>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -26,16 +25,10 @@ namespace contract {
 
 using namespace frontend::ast;
 
-using contract::object_type;
-using contract::TypeTable;
 namespace ops = contract::hir::ops;
 using hir::Value;
 
-using node_iter = Ast::node_iter;
-
 namespace {
-
-constexpr unsigned kInvalidObj = std::numeric_limits<unsigned>::max();
 
 inline auto find_edge(Ast::node_iter n, int data) {
     return std::ranges::find_if(n->forward_edges(), [data](auto e) {
@@ -63,7 +56,7 @@ inline Ast::node_iter get_node(Ast::node_iter n, int data) {
 
 // The value of a constant expression of the AST. The semantic analysis has
 // already accepted the expression, so applying its operators cannot fail here.
-types::Literal eval_const_expr(node_iter n, const TypeTable &tb) {
+types::Literal eval_const_expr(Ast::node_iter n, const TypeTable &tb) {
     const auto &data = n->get_data();
 
     if (data.is<types::Literal>()) return data.get<types::Literal>();
@@ -102,7 +95,7 @@ types::Literal eval_const_expr(node_iter n, const TypeTable &tb) {
     }
 
     if (data.is<types::SizeOf>()) {
-        node_iter of = get_node(n, types::SizeOf::OF);
+        Ast::node_iter of = get_node(n, types::SizeOf::OF);
         DEBUG_ASSERT(of->get_data().type);
         return types::Literal(of->get_data().type->size_of(tb), 8, false);
     }
@@ -113,13 +106,11 @@ types::Literal eval_const_expr(node_iter n, const TypeTable &tb) {
     return types::Literal(0, 8, false);
 }
 
-// Writes a scalar constant expression into the destination bytes, converting
-// it to the destination type first.
 void store_scalar(
     std::vector<uint8_t> &bytes,
     std::size_t offset,
     const object_type &type,
-    node_iter expr,
+    Ast::node_iter expr,
     const TypeTable &tb
 ) {
     DEBUG_ASSERT(!type.is_aggregate(tb));
@@ -127,7 +118,6 @@ void store_scalar(
     const std::size_t size = type.size_of(tb);
     const bool is_signed =
         type.is_integer(tb) ? tb.get(type.type_id).is_signed : false;
-
     const types::Literal value =
         eval_const_expr(expr, tb).convert_to((uint8_t)size, is_signed);
 
@@ -139,7 +129,7 @@ void write_initializer(
     std::vector<uint8_t> &bytes,
     std::size_t offset,
     const object_type &type,
-    node_iter init,
+    Ast::node_iter init,
     const TypeTable &tb
 );
 
@@ -147,7 +137,7 @@ void write_element(
     std::vector<uint8_t> &bytes,
     std::size_t offset,
     const object_type &type,
-    node_iter elem,
+    Ast::node_iter elem,
     const TypeTable &tb
 ) {
     if (elem->get_data().is<types::Initializer>())
@@ -155,13 +145,11 @@ void write_element(
     else store_scalar(bytes, offset, type, elem, tb);
 }
 
-// Lays a list initializer into the bytes of its destination. The elements with
-// no initializer are left zero-filled.
 void write_initializer(
     std::vector<uint8_t> &bytes,
     std::size_t offset,
     const object_type &type,
-    node_iter init,
+    Ast::node_iter init,
     const TypeTable &tb
 ) {
     DEBUG_ASSERT(init->get_data().is<types::Initializer>());
@@ -195,6 +183,12 @@ void write_initializer(
     }
 }
 
+struct designator {
+    Value value;
+    object_type type;
+    bool indirect = false;
+};
+
 struct context {
     using node = Ast::node_iter;
     using edge = Ast::edge_iter;
@@ -205,11 +199,8 @@ struct context {
     hir::TranslationUnit &unit;
     const TypeTable &types;
     hir::FunctionData *fn = nullptr;
-
     hir::CFG cfg;
-
     std::vector<std::string> errors;
-
     std::vector<Value> break_stack;
     std::vector<Value> continue_stack;
     std::unordered_map<const node_t *, Value> decls;
@@ -217,44 +208,36 @@ struct context {
 
     void map_id(node stmt, Value val);
 
-    Value make_object(const object_type &type, std::string_view name = "");
-    Value make_const(const object_type &type, uint64_t val);
-    Value make_const(const object_type &type, std::string_view val);
-
-    /** a constant that no operation computes, e.g. a statically known index */
+    Value make_global_object(const object_type &type, std::string_view name);
+    Value make_object(const object_type &type);
+    Value make_temp(const object_type &type);
     Value make_constant(const object_type &type, uint64_t val);
-    Value make_pointer(const object_type &type, std::string_view name = "");
+    Value make_constant(const object_type &type, std::string_view val);
     Value make_label();
     Value make_cast(const object_type &type, Value val);
 
-    bool is_lvalue(node n) const;
+    bool is_lvalue_node(node n) const;
+    bool is_function_type(const object_type &type) const {
+        return type.is_function(types);
+    }
 
-    /** reference to the object the pointer value points to */
-    Value indirect(Value ptr) { return Value::obj(ptr.id, false); }
+    Value lower_object_address(node n);
+    Value lower_subscript_ptr(node n);
+    Value lower_get_ptr(node n);
 
-    Value read_value(Value p);
-    Value write_value(Value p);
-    Value addr_of_value(Value p);
-    Value deref_value(Value ptr);
-
-    void analyse_returns();
+    designator lower_designator(node n);
+    Value read_designator(const designator &d);
+    void store_into(const designator &d, Value src);
 
     template <typename OpT> void push_op(OpT op);
-    template <typename OpT, typename... Args>
-        requires std::constructible_from<OpT, Args...>
-    void push_op(Args &&...args);
 
-    template <typename OpT> void insert_op(OpT op);
-    template <typename OpT, typename... Args>
-        requires std::constructible_from<OpT, Args...>
-    void insert_op(Args &&...args);
-
-    void insert_binop(std::string_view op, Value dst, Value lhs, Value rhs);
+    void emit_binop(std::string_view op, Value dst, Value lhs, Value rhs);
 
     void build(const Ast &ast);
     Value lower_global_declare(node n);
     void lower_global_init(node n);
     void lower_function(node n);
+    void analyse_returns();
     void lower_stmt(node n);
     void lower_if(node n);
     void lower_for(node n);
@@ -266,7 +249,6 @@ struct context {
     void lower_init_element(Value dst_ptr, const object_type &type, node elem);
 
     Value lower_expr(node n);
-    Value lower_addr(node n);
     Value lower_id(node n);
     Value lower_binop(node n);
     Value lower_unop(node n);
@@ -279,7 +261,7 @@ struct context {
 };
 
 void context::map_id(node stmt, Value val) {
-    const auto &ptr = &stmt->get_data();
+    const auto *ptr = &stmt->get_data();
     DEBUG_ASSERT(decls.find(ptr) == decls.end());
     decls[ptr] = val;
 }
@@ -294,91 +276,55 @@ void context::build(const Ast &ast) {
     }
 }
 
-Value context::make_object(const object_type &type, std::string_view name) {
-    Value id = unit.add<hir::Object>({.type = std::move(type)});
-    if (fn) fn->locals.push_back(id);
-    else {
-        DEBUG_ASSERT(name != "");
-        unit.add_global(name, id);
-    }
+Value context::make_global_object(
+    const object_type &type, std::string_view name
+) {
+    Value id = unit.add<hir::GlobalObject>({.type = type});
+    unit.add_global(name, id);
     return id;
 }
 
-Value context::make_const(const object_type &type, uint64_t val) {
-    // create ops::Const operation and return non-const object
-    Value c = unit.add<hir::Constant>({.type = std::move(type), .value = val});
-    Value res = make_object(type);
-    insert_op<ops::Const>(res, c);
-    return res;
+Value context::make_object(const object_type &type) {
+    DEBUG_ASSERT(fn != nullptr);
+    Value id = unit.add<hir::Object>({.type = type});
+    fn->locals.push_back(id);
+    push_op(ops::Object{.obj = id});
+    return id;
 }
 
-Value context::make_const(const object_type &type, std::string_view val) {
-    Value c = unit.add<hir::Constant>(
-        {.type = std::move(type), .value = std::string(val)}
-    );
-    Value res = make_object(type);
-    insert_op<ops::Const>(res, c);
-    return res;
+Value context::make_temp(const object_type &type) {
+    DEBUG_ASSERT(fn != nullptr);
+    Value id = unit.add<hir::Temporary>({.type = type});
+    fn->locals.push_back(id);
+    return id;
 }
 
 Value context::make_constant(const object_type &type, uint64_t val) {
-    return unit.add<hir::Constant>({.type = std::move(type), .value = val});
+    Value cst = unit.add<hir::Constant>({.type = type, .value = val});
+    if (fn) push_op(ops::Const{.cst = cst});
+    return cst;
 }
 
-Value context::make_label() { return Value::lbl(next_label++); }
-
-Value context::make_pointer(const object_type &type, std::string_view name) {
-    object_type ptr = type;
-    ptr.insert_pointer(false);
-
-    return make_object(ptr, name);
+Value context::make_constant(const object_type &type, std::string_view val) {
+    Value cst =
+        unit.add<hir::Constant>({.type = type, .value = std::string(val)});
+    if (fn) push_op(ops::Const{.cst = cst});
+    return cst;
 }
 
-// Appends an operation whose operands are already in the form it takes them.
+Value context::make_label() { return Value::label(next_label++); }
+
 template <typename OpT> void context::push_op(OpT op) {
     hir::Operation o{.op = std::move(op)};
-    o.check("op#" + std::to_string(fn->ops.size()), unit);
+    o.check("op#" + std::to_string(fn ? fn->ops.size() : 0), unit);
     fn->ops.push_back(std::move(o));
-}
-
-template <typename OpT, typename... Args>
-    requires std::constructible_from<OpT, Args...>
-void context::push_op(Args &&...args) {
-    push_op(OpT{std::forward<Args>(args)...});
-}
-
-// Builds an operation, adapting its operands to the form the operation takes
-// them in: an object the operation reads is passed by value, so a reference
-// that reaches it through a pointer is loaded into a fresh object; an object it
-// writes into is passed as the place it denotes. Which of the two an operand is
-// is only known from the operation itself, so the adaptation lives here and
-// nowhere else.
-template <typename OpT> void context::insert_op(OpT op) {
-    op.for_each_arg([this](Value &v, hir::access acc) {
-        if (v.kind != Value::Kind::object) return;
-        if (acc == hir::access::read) v = read_value(v);
-        else v = write_value(v);
-    });
-
-    // an operation without operands of its own still takes the values it is
-    // given in a list: call arguments, syscall arguments and the return value
-    if constexpr (requires { op.varargs; })
-        for (Value &v : op.varargs) v = read_value(v);
-
-    push_op(std::move(op));
-}
-
-template <typename OpT, typename... Args>
-    requires std::constructible_from<OpT, Args...>
-void context::insert_op(Args &&...args) {
-    insert_op(OpT{std::forward<Args>(args)...});
 }
 
 Value context::make_cast(const object_type &type, Value val) {
     if (hir::check::types_equal(unit.denoted_type(val), type)) return val;
 
-    Value res = make_object(type);
-    insert_op<ops::Cast>(res, val);
+    Value res = make_temp(type);
+    push_op(ops::Cast{.dst = res, .obj = val});
     return res;
 }
 
@@ -386,7 +332,7 @@ Value context::lower_global_declare(node n) {
     const auto &data = n->get_data();
     auto &decl = data.get<types::Declare>();
     DEBUG_ASSERT(data.type);
-    Value obj = make_object(*data.type, decl.name);
+    Value obj = make_global_object(*data.type, decl.name);
     map_id(n, obj);
     return obj;
 }
@@ -405,7 +351,7 @@ void context::lower_global_init(node n) {
         write_initializer(bytes, 0, type, init, types);
     else store_scalar(bytes, 0, type, init, types);
 
-    unit.get<hir::Object>(obj).initializer = std::move(bytes);
+    unit.get<hir::GlobalObject>(obj).initializer = std::move(bytes);
 }
 
 void context::lower_function(node n) {
@@ -447,6 +393,7 @@ void context::lower_function(node n) {
             unit.add<hir::Object>({.type = arg->get_data().type.value()});
         fn->params.push_back(obj);
         map_id(arg, obj);
+        push_op(ops::Object{.obj = obj});
     }
 
     lower_stmt(get_node(n, types::Function::BODY));
@@ -518,10 +465,10 @@ void context::lower_stmt(node n) {
         lower_return(n);
     } else if (data.is<types::Break>()) {
         DEBUG_ASSERT(!break_stack.empty());
-        insert_op<ops::Jump>(break_stack.back());
+        push_op(ops::Jump{.label = break_stack.back()});
     } else if (data.is<types::Continue>()) {
         DEBUG_ASSERT(!continue_stack.empty());
-        insert_op<ops::Jump>(continue_stack.back());
+        push_op(ops::Jump{.label = continue_stack.back()});
     } else {
         lower_expr(n);
     }
@@ -535,20 +482,32 @@ void context::lower_if(node n) {
 
     Value cond = lower_expr(get_node(n, types::If::COND));
 
-    if (has_else) insert_op<ops::Branch>(cond, l_then, l_else = make_label());
-    else insert_op<ops::Branch>(cond, l_then, l_end);
-
-    insert_op<ops::Label>(l_then);
-    lower_stmt(get_node(n, types::If::IF_STMT));
-    insert_op<ops::Jump>(l_end);
-
     if (has_else) {
-        insert_op<ops::Label>(l_else);
-        lower_stmt(get_node(n, types::If::ELSE_STMT));
-        insert_op<ops::Jump>(l_end);
+        l_else = make_label();
+        push_op(
+            ops::Branch{
+                .cond = cond, .true_label = l_then, .false_label = l_else
+            }
+        );
+    } else {
+        push_op(
+            ops::Branch{
+                .cond = cond, .true_label = l_then, .false_label = l_end
+            }
+        );
     }
 
-    insert_op<ops::Label>(l_end);
+    push_op(ops::Label{.label = l_then});
+    lower_stmt(get_node(n, types::If::IF_STMT));
+    push_op(ops::Jump{.label = l_end});
+
+    if (has_else) {
+        push_op(ops::Label{.label = l_else});
+        lower_stmt(get_node(n, types::If::ELSE_STMT));
+        push_op(ops::Jump{.label = l_end});
+    }
+
+    push_op(ops::Label{.label = l_end});
 }
 
 void context::lower_for(node n) {
@@ -560,56 +519,56 @@ void context::lower_for(node n) {
     break_stack.push_back(l_end);
     continue_stack.push_back(l_step);
 
-    // if loop has start condition, place it before the loop itself
     if (has_edge(n, types::For::INIT)) {
         lower_stmt(get_node(n, types::For::INIT));
     }
 
-    // then place condition of cycle if exists
-    // lable of the condition is also ment as a start label of cycle
-    insert_op<ops::Label>(l_cond);
+    push_op(ops::Label{.label = l_cond});
     if (has_edge(n, types::For::COND)) {
-        insert_op<ops::Branch>({
-            .cond = lower_expr(get_node(n, types::For::COND)),
-            .true_label = l_body,
-            .false_label = l_end,
-        });
+        push_op(
+            ops::Branch{
+                .cond = lower_expr(get_node(n, types::For::COND)),
+                .true_label = l_body,
+                .false_label = l_end,
+            }
+        );
     }
 
-    // then insert the body of cycle
-    insert_op<ops::Label>(l_body);
+    push_op(ops::Label{.label = l_body});
     lower_stmt(get_node(n, types::For::STMT));
 
     break_stack.pop_back();
     continue_stack.pop_back();
 
-    // place cycle step after the body, if exists
-    insert_op<ops::Label>(l_step);
+    push_op(ops::Label{.label = l_step});
     if (has_edge(n, types::For::STEP)) {
         lower_stmt(get_node(n, types::For::STEP));
     }
 
-    // then make jump instruction into the condition label
-    insert_op<ops::Jump>(l_cond);
-
-    // place end label at very end of cycle block
-    insert_op<ops::Label>(l_end);
+    push_op(ops::Jump{.label = l_cond});
+    push_op(ops::Label{.label = l_end});
 }
 
 void context::lower_return(node n) {
     if (n->forward_edges().empty()) {
-        insert_op<ops::Return>();
+        push_op(ops::Return{});
         return;
     }
 
-    // the returned value is adapted to the return type of the function; the
-    // operation itself reads it, so an indirect reference is loaded there
     Value res = lower_expr(get_node(n, 0));
     if (!fn->return_type.is_void(types)) res = make_cast(fn->return_type, res);
 
     ops::Return op;
     op.varargs.push_back(res);
-    insert_op(std::move(op));
+    push_op(std::move(op));
+}
+
+void context::store_into(const designator &d, Value src) {
+    if (d.indirect) {
+        push_op(ops::Store{.src = src, .addr = d.value});
+    } else {
+        push_op(ops::Assign{.dst = d.value, .src = src});
+    }
 }
 
 void context::lower_assign(node n) {
@@ -623,105 +582,77 @@ void context::lower_assign(node n) {
         return;
     }
 
-    // `lhs op= rhs` is unwrapped into `lhs = lhs op rhs` by the parser, so the
-    // lhs subtree appears twice; lowering that copy would evaluate the lhs
-    // designator twice, so the reference is taken once here and both the
-    // operation and the store are built from it
     if (!assign.op.empty()) {
         // the right side is evaluated first
         Value rhs = lower_expr(get_node(rhs_node, types::BinaryOp::RIGHT));
+        designator lhs = lower_designator(lhs_node);
+        Value lhs_val = read_designator(lhs);
 
-        Value lhs = lower_expr(lhs_node);
-
-        Value res = make_object(rhs_node->get_data().type.value());
+        Value res = make_temp(rhs_node->get_data().type.value());
         const std::string op = assign.op.substr(0, assign.op.size() - 1);
-        insert_binop(op, res, lhs, rhs);
+        emit_binop(op, res, lhs_val, rhs);
 
         // the result is truncated to the type of the lhs on store
-        insert_op<ops::Assign>(lhs, make_cast(lhs_type, res));
+        Value final = make_cast(lhs_type, res);
+        store_into(lhs, final);
         return;
     }
 
     // the right side is evaluated first, then the left one
     Value rhs = make_cast(lhs_type, lower_expr(rhs_node));
-    insert_op<ops::Assign>(lower_expr(lhs_node), rhs);
+    designator lhs = lower_designator(lhs_node);
+    store_into(lhs, rhs);
 }
 
-// The value of the referenced object: an indirect reference is loaded from the
-// memory its pointer points to, a direct one already is the value.
-Value context::read_value(Value p) {
-    if (p.is_direct) return p;
+void context::emit_binop(std::string_view op, Value dst, Value lhs, Value rhs) {
+    using BinPred = ops::Binary::Pred;
+    using CmpPred = ops::Compare::Pred;
 
-    Value res = make_object(unit.denoted_type(p));
-    // both operands of `Assign` are places, so the operation is appended as it
-    // is: feeding it back through `insert_op` would try to read it again
-    push_op<ops::Assign>(res, p);
-    return res;
-}
+    auto bin = [&](BinPred pred) {
+        push_op(ops::Binary{.pr = pred, .dst = dst, .lhs = lhs, .rhs = rhs});
+    };
+    auto cmp = [&](CmpPred pred) {
+        push_op(ops::Compare{.pr = pred, .dst = dst, .lhs = lhs, .rhs = rhs});
+    };
 
-// The place an operation writes into: an indirect reference already is the
-// memory that is written and a direct object is written in place, so the write
-// operand needs no adaptation and the reference is passed through.
-Value context::write_value(Value p) {
-    DEBUG_ASSERT(p.kind == Value::Kind::object);
-    return p;
-}
-
-Value context::addr_of_value(Value p) {
-    // An indirect reference denotes the object behind its pointer, so its
-    // address is the pointer value itself, which is the slot the reference is
-    // built from.
-    if (!p.is_direct) return Value::obj(p.id, true);
-
-    Value addr = make_pointer(unit.value_type(p));
-    insert_op<ops::AddrOf>(addr, p);
-    return addr;
-}
-
-// Reference to the object a pointer value points to. A pointer that is itself
-// stored behind another pointer is loaded first, so the reference always
-// denotes the object the pointer value points to.
-Value context::deref_value(Value ptr) { return indirect(read_value(ptr)); }
-
-void context::insert_binop(
-    std::string_view op, Value dst, Value lhs, Value rhs
-) {
-    if (op == "+") insert_op<ops::Add>(dst, lhs, rhs);
-    else if (op == "-") insert_op<ops::Sub>(dst, lhs, rhs);
-    else if (op == "*") insert_op<ops::Mul>(dst, lhs, rhs);
-    else if (op == "/") insert_op<ops::Div>(dst, lhs, rhs);
-    else if (op == "%") insert_op<ops::Mod>(dst, lhs, rhs);
-    else if (op == "&") insert_op<ops::And>(dst, lhs, rhs);
-    else if (op == "|") insert_op<ops::Or>(dst, lhs, rhs);
-    else if (op == "^") insert_op<ops::Xor>(dst, lhs, rhs);
-    else if (op == "<<") insert_op<ops::Shl>(dst, lhs, rhs);
-    else if (op == ">>") insert_op<ops::Shr>(dst, lhs, rhs);
-    else if (op == "==") insert_op<ops::Eq>(dst, lhs, rhs);
-    else if (op == "!=") insert_op<ops::Ne>(dst, lhs, rhs);
-    else if (op == "<") insert_op<ops::Lt>(dst, lhs, rhs);
-    else if (op == "<=") insert_op<ops::Le>(dst, lhs, rhs);
-    else if (op == ">") insert_op<ops::Gt>(dst, lhs, rhs);
-    else if (op == ">=") insert_op<ops::Ge>(dst, lhs, rhs);
+    if (op == "+") bin(BinPred::Add);
+    else if (op == "-") bin(BinPred::Sub);
+    else if (op == "*") bin(BinPred::Mul);
+    else if (op == "/") bin(BinPred::Div);
+    else if (op == "%") bin(BinPred::Mod);
+    else if (op == "&") bin(BinPred::And);
+    else if (op == "|") bin(BinPred::Or);
+    else if (op == "^") bin(BinPred::Xor);
+    else if (op == "<<") bin(BinPred::Shl);
+    else if (op == ">>") bin(BinPred::Shr);
+    else if (op == "==") cmp(CmpPred::Eq);
+    else if (op == "!=") cmp(CmpPred::Ne);
+    else if (op == "<") cmp(CmpPred::Lt);
+    else if (op == "<=") cmp(CmpPred::Le);
+    else if (op == ">") cmp(CmpPred::Gt);
+    else if (op == ">=") cmp(CmpPred::Ge);
     else DEBUG_ASSERT_FORMAT(false, "unsupported binary operator: '{}'", op);
 }
 
 void context::lower_init(node lhs_node, node init) {
-    lower_init_value(lower_expr(lhs_node), init);
+    Value dst = lower_expr(lhs_node);
+    lower_init_value(dst, init);
 }
 
 void context::lower_init_value(Value dst, node init) {
     const object_type type = unit.denoted_type(dst);
+    const object_type uint64_type = types.get("uint64_t").make_type();
 
     if (type.is_array(types)) {
         const object_type elem_type = type.pointee_type(types);
+        object_type ptr_type = elem_type;
+        ptr_type.insert_pointer(false);
 
         unsigned i = 0;
         for (edge e : init->forward_edges()) {
-            // ; addr    elem_ptr <= dst [i]
-            // ; <init>  elem_ptr
-            Value elem_ptr = make_pointer(elem_type);
-            Value idx = make_const(types.get("uint64_t").make_type(), i);
-            insert_op<ops::ElemPtr>(elem_ptr, dst, idx);
+            Value elem_ptr = make_temp(ptr_type);
+            Value idx = make_constant(uint64_type, i);
+            push_op(ops::PtrToEl{.dst = elem_ptr, .arr = dst, .idx = idx});
 
             lower_init_element(elem_ptr, elem_type, e->target());
             i += 1;
@@ -729,20 +660,21 @@ void context::lower_init_value(Value dst, node init) {
     } else if (type.is_struct(types)) {
         const auto &fields = types.get(type.type_id).fields;
 
-        Value dst_ptr = make_pointer(type);
-        insert_op<ops::AddrOf>(dst_ptr, dst);
+        object_type ptr_type = type;
+        ptr_type.insert_pointer(false);
+        Value dst_ptr = make_temp(ptr_type);
+        push_op(ops::PtrTo{.dst = dst_ptr, .src = dst});
 
         unsigned i = 0;
         for (edge e : init->forward_edges()) {
             DEBUG_ASSERT(i < fields.size());
             const object_type &field_type = fields[i].type;
 
-            // ; addr    field_ptr <= &dst . i
-            // ; <init>  field_ptr
-            Value field_ptr = make_pointer(field_type);
-            // the index of a field is known statically
-            Value idx = make_constant(types.get("uint64_t").make_type(), i);
-            insert_op<ops::FieldPtr>(field_ptr, dst_ptr, idx);
+            object_type field_ptr_type = field_type;
+            field_ptr_type.insert_pointer(false);
+            Value field_ptr = make_temp(field_ptr_type);
+            Value idx = make_constant(uint64_type, i);
+            push_op(ops::PtrToFl{.dst = field_ptr, .obj = dst_ptr, .idx = idx});
 
             lower_init_element(field_ptr, field_type, e->target());
             i += 1;
@@ -759,40 +691,126 @@ void context::lower_init_value(Value dst, node init) {
 void context::lower_init_element(
     Value dst_ptr, const object_type &type, node elem
 ) {
-    // the element is initialized through a pointer to it
-    Value dst = indirect(dst_ptr);
-
     Value src;
     if (elem->get_data().is<types::Initializer>()) {
-        // a nested list initializes a sub-object of the destination, which is
-        // then stored as a whole
-        Value sub = make_object(type);
-        lower_init_value(sub, elem);
-        src = sub;
+        src = make_temp(type);
+        lower_init_value(src, elem);
     } else {
         src = make_cast(type, lower_expr(elem));
     }
 
-    insert_op<ops::Assign>(dst, src);
+    push_op(ops::Store{.src = src, .addr = dst_ptr});
 }
 
-bool context::is_lvalue(node n) const {
+bool context::is_lvalue_node(node n) const {
     const auto &data = n->get_data();
 
     if (data.is<types::ID>() || data.is<types::Declare>()) return true;
     if (data.is<types::Deref>() || data.is<types::Subscript>()) return true;
-    if (data.is<types::Get>()) return is_lvalue(get_node(n, types::Get::BASE));
-    if (data.is<types::Cast>())
-        return is_lvalue(get_node(n, types::Cast::VALUE));
+    if (data.is<types::Get>()) return true;
+    if (data.is<types::Cast>()) return true;
 
     return false;
 }
 
-Value context::lower_addr(node n) {
-    // The address of an indirect reference (a dereference or a subscript) is
-    // the pointer it is built from; taking the value first would materialize a
-    // copy and yield the address of that temporary.
-    return addr_of_value(lower_expr(get_node(n, 0)));
+designator context::lower_designator(node n) {
+    const auto &data = n->get_data();
+
+    if (data.is<types::ID>()) {
+        Value v = lower_id(n);
+        return {v, unit.value_type(v), false};
+    }
+    if (data.is<types::Declare>()) {
+        Value obj = make_object(data.type.value());
+        map_id(n, obj);
+        return {obj, data.type.value(), false};
+    }
+    if (data.is<types::Deref>()) {
+        Value ptr = lower_expr(get_node(n, types::Deref::BASE));
+        return {ptr, data.type.value(), true};
+    }
+    if (data.is<types::Subscript>()) {
+        Value ptr = lower_subscript_ptr(n);
+        return {ptr, data.type.value(), true};
+    }
+    if (data.is<types::Get>()) {
+        Value ptr = lower_get_ptr(n);
+        return {ptr, data.type.value(), true};
+    }
+    if (data.is<types::Cast>()) {
+        Value v = lower_expr(n);
+        return {v, data.type.value(), false};
+    }
+
+    DEBUG_ASSERT_FORMAT(false, "cannot lower lvalue: '{}'", data.repr(types));
+    return {};
+}
+
+Value context::read_designator(const designator &d) {
+    if (!d.indirect) return d.value;
+
+    Value res = make_temp(d.type);
+    push_op(ops::Load{.dst = res, .addr = d.value});
+    return res;
+}
+
+Value context::lower_object_address(node n) {
+    designator d = lower_designator(n);
+    if (d.indirect) return d.value;
+
+    object_type ptr_type = unit.value_type(d.value);
+    ptr_type.insert_pointer(false);
+    Value addr = make_temp(ptr_type);
+    push_op(ops::PtrTo{.dst = addr, .src = d.value});
+    return addr;
+}
+
+Value context::lower_subscript_ptr(node n) {
+    Value base = lower_expr(get_node(n, types::Subscript::VALUE));
+    Value idx = lower_expr(get_node(n, types::Subscript::IDX));
+
+    object_type ptr_type = n->get_data().type.value();
+    ptr_type.insert_pointer(false);
+    Value ptr = make_temp(ptr_type);
+    push_op(ops::PtrToEl{.dst = ptr, .arr = base, .idx = idx});
+    return ptr;
+}
+
+Value context::lower_get_ptr(node n) {
+    node base = get_node(n, types::Get::BASE);
+
+    Value base_ptr;
+    if (is_lvalue_node(base)) {
+        base_ptr = lower_object_address(base);
+    } else {
+        Value base_val = lower_expr(base);
+        object_type ptr_type = unit.denoted_type(base_val);
+        ptr_type.insert_pointer(false);
+        base_ptr = make_temp(ptr_type);
+        push_op(ops::PtrTo{.dst = base_ptr, .src = base_val});
+    }
+
+    const object_type struct_type =
+        unit.denoted_type(base_ptr).pointee_type(types);
+    DEBUG_ASSERT(struct_type.is_struct(types));
+
+    const auto &g = n->get_data().get<types::Get>();
+    const auto &fields = types.get(struct_type.type_id).fields;
+    auto it = std::ranges::find_if(fields, [&g](const auto &f) {
+        return f.name == g.name;
+    });
+    DEBUG_ASSERT(it != fields.end());
+    const unsigned field_idx = it - fields.begin();
+
+    const object_type &field_type = fields[field_idx].type;
+    object_type ptr_type = field_type;
+    ptr_type.insert_pointer(false);
+    Value fl = make_temp(ptr_type);
+
+    // the index of a field is known statically
+    Value idx = make_constant(types.get("uint64_t").make_type(), field_idx);
+    push_op(ops::PtrToFl{.dst = fl, .obj = base_ptr, .idx = idx});
+    return fl;
 }
 
 Value context::lower_expr(node n) {
@@ -801,10 +819,9 @@ Value context::lower_expr(node n) {
     if (data.is<types::StringLiteral>()) return lower_string(n);
     if (data.is<types::Literal>()) {
         auto &lit = data.get<types::Literal>();
-        return make_const(data.type.value(), lit.value);
+        return make_constant(data.type.value(), lit.value);
     }
 
-    // ID and Declare produce a new direct object reference
     if (data.is<types::ID>()) return lower_id(n);
     if (data.is<types::Declare>()) {
         Value obj = make_object(data.type.value());
@@ -812,69 +829,53 @@ Value context::lower_expr(node n) {
         return obj;
     }
 
-    // ALU operations produce direct references
-    if (data.is<types::BinaryOp>()) return lower_binop(n);
+    if (data.is<types::BinaryOp>()) {
+        const auto &bop = data.get<types::BinaryOp>();
+        if (bop.op == "&&") return lower_logical_and(n);
+        if (bop.op == "||") return lower_logical_or(n);
+        return lower_binop(n);
+    }
     if (data.is<types::UnaryOp>()) return lower_unop(n);
 
-    // taking the address of an object makes a new direct object of type T *
-    if (data.is<types::Addr>()) return lower_addr(n);
+    if (data.is<types::Addr>()) {
+        node value = get_node(n, 0);
+        if (is_lvalue_node(value)) return lower_object_address(value);
 
-    // dereference of a pointer produces a reference to the object the pointer
-    // value points to
-    if (data.is<types::Deref>())
-        return deref_value(lower_expr(get_node(n, types::Deref::BASE)));
+        Value val = lower_expr(value);
+        object_type ptr_type = unit.value_type(val);
+        ptr_type.insert_pointer(false);
+        Value res = make_temp(ptr_type);
+        push_op(ops::PtrTo{.dst = res, .src = val});
+        return res;
+    }
 
-    // subscript is a reference to the array element the element pointer points
-    // to; the operation reads its operands by itself
+    if (data.is<types::Deref>()) {
+        // A function pointer is called through `(*fp)(...)`; that form is
+        // handled directly by call lowering.
+        if (is_function_type(data.type.value()))
+            return lower_expr(get_node(n, types::Deref::BASE));
+
+        designator d = lower_designator(n);
+        return read_designator(d);
+    }
+
     if (data.is<types::Subscript>()) {
-        Value base = lower_expr(get_node(n, types::Subscript::VALUE));
-        Value idx = lower_expr(get_node(n, types::Subscript::IDX));
-
-        const object_type elem_type =
-            unit.denoted_type(base).pointee_type(types);
-
-        Value ptr = make_pointer(elem_type);
-        insert_op<ops::ElemPtr>(ptr, base, idx);
-        return indirect(ptr);
+        designator d = lower_designator(n);
+        return read_designator(d);
     }
 
-    // get is a reference to the struct field the field pointer points to
     if (data.is<types::Get>()) {
-        auto &g = data.get<types::Get>();
-        node base = get_node(n, types::Get::BASE);
-
-        // both `value.field` and `pointer->field` (which is `(*pointer).field`)
-        Value base_ptr = addr_of_value(lower_expr(base));
-
-        const object_type struct_type =
-            unit.denoted_type(base_ptr).pointee_type(types);
-        DEBUG_ASSERT(struct_type.is_struct(types));
-
-        const auto &fields = types.get(struct_type.type_id).fields;
-        unsigned field_idx = static_cast<unsigned>(
-            std::ranges::find_if(
-                fields, [&g](const auto &f) { return f.name == g.name; }
-            )
-            - fields.begin()
-        );
-
-        Value ptr = make_pointer(fields[field_idx].type);
-        // the index of a field is known statically
-        Value idx = make_constant(types.get("uint64_t").make_type(), field_idx);
-
-        insert_op<ops::FieldPtr>(ptr, base_ptr, idx);
-        return indirect(ptr);
+        designator d = lower_designator(n);
+        return read_designator(d);
     }
 
-    // cast makes a new direct value from both direct and indirect references
     if (data.is<types::Cast>()) {
         Value src = lower_expr(get_node(n, types::Cast::VALUE));
-        Value dst = make_object(data.type.value());
-        insert_op<ops::Cast>(dst, src);
+        Value dst = make_temp(data.type.value());
+        push_op(ops::Cast{.dst = dst, .obj = src});
         return dst;
     }
 
-    // all these produce direct values
     if (data.is<types::Call>()) return lower_call(n);
     if (data.is<types::Macro>()) return lower_macro(n);
     if (data.is<types::SizeOf>()) return lower_sizeof(n);
@@ -882,6 +883,7 @@ Value context::lower_expr(node n) {
     DEBUG_ASSERT_FORMAT(
         false, "cannot lower expression: '{}'", data.repr(types)
     );
+    return {};
 }
 
 Value context::lower_id(node n) {
@@ -899,15 +901,10 @@ Value context::lower_binop(node n) {
     const auto &data = n->get_data();
     const auto &bop = data.get<types::BinaryOp>();
 
-    // need this for cases like !cond || f();
-    // not to call f() if !cond is True and etc...
-    if (bop.op == "&&") return lower_logical_and(n);
-    if (bop.op == "||") return lower_logical_or(n);
-
     Value lhs = lower_expr(get_node(n, types::BinaryOp::LEFT));
     Value rhs = lower_expr(get_node(n, types::BinaryOp::RIGHT));
-    Value dst = make_object(data.type.value());
-    insert_binop(bop.op, dst, lhs, rhs);
+    Value dst = make_temp(data.type.value());
+    emit_binop(bop.op, dst, lhs, rhs);
 
     return dst;
 }
@@ -915,12 +912,16 @@ Value context::lower_binop(node n) {
 Value context::lower_unop(node n) {
     const auto &data = n->get_data();
     const auto &op = data.get<types::UnaryOp>();
+    using UnPred = ops::Unary::Pred;
 
     Value arg = lower_expr(get_node(n, types::UnaryOp::ARG));
-    Value dst = make_object(data.type.value());
-    if (op.op == "-") insert_op<ops::Neg>(dst, arg);
-    else if (op.op == "~") insert_op<ops::Inv>(dst, arg);
-    else if (op.op == "!") insert_op<ops::Not>(dst, arg);
+    Value dst = make_temp(data.type.value());
+    if (op.op == "-")
+        push_op(ops::Unary{.pr = UnPred::Neg, .dst = dst, .src = arg});
+    else if (op.op == "~")
+        push_op(ops::Unary{.pr = UnPred::Inv, .dst = dst, .src = arg});
+    else if (op.op == "!")
+        push_op(ops::Unary{.pr = UnPred::Not, .dst = dst, .src = arg});
     else DEBUG_ASSERT_FORMAT(false, "Invalid unary operation `{}`", op.op);
 
     return dst;
@@ -928,116 +929,123 @@ Value context::lower_unop(node n) {
 
 Value context::lower_logical_and(node n) {
     const object_type &type = n->get_data().type.value();
-    Value res = make_object(type);
+    Value res = make_temp(type);
 
-    // result is zero bu default
-    insert_op<ops::Assign>(res, make_const(type, 0));
+    Value zero = make_constant(type, 0);
+    push_op(ops::Assign{.dst = res, .src = zero});
 
     Value l_true = make_label();
     Value l_end = make_label();
 
-    // if not lhs, result is definitelly zero (skip rhs computation)
-    insert_op<ops::Branch>(
-        lower_expr(get_node(n, types::BinaryOp::LEFT)), l_true, l_end
+    Value cond = lower_expr(get_node(n, types::BinaryOp::LEFT));
+    push_op(
+        ops::Branch{.cond = cond, .true_label = l_true, .false_label = l_end}
     );
-    insert_op<ops::Label>(l_true);
+    push_op(ops::Label{.label = l_true});
 
-    // otherwize result is value of rhs
-    insert_op<ops::Assign>(
-        res, lower_expr(get_node(n, types::BinaryOp::RIGHT))
-    );
-    insert_op<ops::Label>(l_end);
+    Value rhs =
+        make_cast(type, lower_expr(get_node(n, types::BinaryOp::RIGHT)));
+    push_op(ops::Assign{.dst = res, .src = rhs});
+    push_op(ops::Label{.label = l_end});
     return res;
 }
 
 Value context::lower_logical_or(node n) {
     const object_type &type = n->get_data().type.value();
-    Value res = make_object(type);
+    Value res = make_temp(type);
 
-    // result is one by default
-    insert_op<ops::Assign>(res, make_const(type, 1));
+    Value one = make_constant(type, 1);
+    push_op(ops::Assign{.dst = res, .src = one});
 
     Value l_false = make_label();
     Value l_end = make_label();
 
-    // if lhs is true, result is definitelly one (skip rhs computation)
-    insert_op<ops::Branch>(
-        lower_expr(get_node(n, types::BinaryOp::LEFT)), l_end, l_false
+    Value cond = lower_expr(get_node(n, types::BinaryOp::LEFT));
+    push_op(
+        ops::Branch{.cond = cond, .true_label = l_end, .false_label = l_false}
     );
-    insert_op<ops::Label>(l_false);
+    push_op(ops::Label{.label = l_false});
 
-    // otherwize result is value of rhs
-    insert_op<ops::Assign>(
-        res, lower_expr(get_node(n, types::BinaryOp::RIGHT))
-    );
-    insert_op<ops::Label>(l_end);
+    Value rhs =
+        make_cast(type, lower_expr(get_node(n, types::BinaryOp::RIGHT)));
+    push_op(ops::Assign{.dst = res, .src = rhs});
+    push_op(ops::Label{.label = l_end});
 
     return res;
 }
 
 Value context::lower_call(node n) {
     node callee = get_node(n, types::Call::EXPR);
-    Value fn_ref = lower_expr(callee);
 
-    // The callee is either a function or a pointer to a function and both are
-    // lowered into a call by a function pointer
-    const object_type fn_type = unit.denoted_type(fn_ref);
-    DEBUG_ASSERT(fn_type.is_function(types));
+    Value fn_ptr;
+    if (callee->get_data().is<types::Deref>()) {
+        fn_ptr = lower_expr(get_node(callee, types::Deref::BASE));
+    } else {
+        Value callee_val = lower_expr(callee);
+        if (callee_val.kind == Value::Kind::func) {
+            object_type ptr_type = unit.value_type(callee_val);
+            ptr_type.insert_pointer(false);
+            fn_ptr = make_temp(ptr_type);
+            push_op(ops::PtrTo{.dst = fn_ptr, .src = callee_val});
+        } else {
+            fn_ptr = callee_val;
+        }
+    }
 
-    Value result = make_object(n->get_data().type.value());
+    const object_type fn_type = unit.denoted_type(fn_ptr);
+    DEBUG_ASSERT(fn_type.is_pointer(types));
+    const type_info &signature = types.get(fn_type.type_id);
 
-    const auto &params = types.get(fn_type.type_id).fields;
+    Value result = make_temp(n->get_data().type.value());
 
     ops::Call op;
-    op.fn = addr_of_value(fn_ref);
     op.dst = result;
+    op.fn = fn_ptr;
 
     unsigned i = 0;
     for (auto e : n->forward_edges()) {
         if (e->get_data().data < types::Call::ARG0) continue;
-        DEBUG_ASSERT(i < params.size());
+        DEBUG_ASSERT(i < signature.fields.size());
 
-        // arguments are passed by value
         op.varargs.push_back(
-            make_cast(params[i].type, lower_expr(e->target()))
+            make_cast(signature.fields[i].type, lower_expr(e->target()))
         );
         i += 1;
     }
 
-    insert_op(std::move(op));
+    push_op(std::move(op));
     return result;
 }
 
 Value context::lower_macro(node n) {
     const auto &macro = n->get_data().get<types::Macro>();
 
-    // `#syscall` is the only macro the semantic analysis accepts
     DEBUG_ASSERT_FORMAT(
         macro.name == "syscall", "unsupported macro `#{}`", macro.name
     );
 
     ops::Syscall op;
-    op.dst = make_object(n->get_data().type.value());
+    op.dst = make_temp(n->get_data().type.value());
     for (auto e : node_edges(n, types::Macro::ARG0)) {
         op.varargs.push_back(lower_expr(e->target()));
     }
 
     const Value result = op.dst;
-    insert_op(std::move(op));
+    push_op(std::move(op));
     return result;
 }
 
 Value context::lower_sizeof(node n) {
     auto of = get_node(n, types::SizeOf::OF);
     auto sz = of->get_data().type.value().size_of(types);
-    return make_const(n->get_data().type.value(), sz);
+    return make_constant(n->get_data().type.value(), sz);
 }
 
 Value context::lower_string(node n) {
     auto &lit = n->get_data().get<types::StringLiteral>();
     const object_type &type = n->get_data().type.value();
 
-    return make_const(type, lit.value);
+    return make_constant(type, lit.value);
 }
 
 }; // namespace
@@ -1049,7 +1057,7 @@ std::unique_ptr<contract::hir::TranslationUnit> make_hir(const Ast &ast) {
     ctx.build(ast);
     if (!ctx.errors.empty()) {
         for (auto &msg : ctx.errors) {
-            std::cerr << "Semantinc Error: `" << msg << "`" << std::endl;
+            std::cerr << "Semantic Error: `" << msg << "`" << std::endl;
         }
         return nullptr;
     }

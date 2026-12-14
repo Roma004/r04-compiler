@@ -16,7 +16,7 @@
 
 namespace contract::hir {
 
-struct Object {
+struct GlobalObject {
     object_type type;
     unsigned id = 0;
 
@@ -24,7 +24,31 @@ struct Object {
     // object has no initializer and is zero-initialized.
     std::vector<uint8_t> initializer;
 
-    constexpr static const Value::Kind obj_kind = Value::Kind::object;
+    constexpr static const Value::Kind obj_kind = Value::Kind::global;
+};
+
+struct Function {
+    object_type type;
+    unsigned id = 0;
+
+    // refers to FunctionsData id
+    unsigned function_id;
+
+    constexpr static const Value::Kind obj_kind = Value::Kind::func;
+};
+
+struct Object {
+    object_type type;
+    unsigned id = 0;
+
+    constexpr static const Value::Kind obj_kind = Value::Kind::obj;
+};
+
+struct Temporary {
+    object_type type;
+    unsigned id = 0;
+
+    constexpr static const Value::Kind obj_kind = Value::Kind::tmp;
 };
 
 struct Constant {
@@ -36,23 +60,15 @@ struct Constant {
     std::variant<uint64_t, std::string, GlobalAddr> value;
     unsigned id = 0;
 
-    constexpr static const Value::Kind obj_kind = Value::Kind::constant;
-};
-
-struct Function {
-    object_type type;
-    unsigned id = 0;
-
-    // refers to FunctionsData id
-    unsigned function_id;
-
-    constexpr static const Value::Kind obj_kind = Value::Kind::function;
+    constexpr static const Value::Kind obj_kind = Value::Kind::cst;
 };
 
 class TranslationUnit {
   public:
     // stores Values to every allocated objects exists in Unit
-    std::vector<std::variant<Object, Constant, Function>> content;
+    std::vector<
+        std::variant<Object, Constant, Temporary, Function, GlobalObject>>
+        content;
 
     // stores FunctionData for the functions.
     std::vector<FunctionData> functions;
@@ -104,12 +120,12 @@ template <typename ObjT> const ObjT &TranslationUnit::get(Value id) const {
 }
 
 inline FunctionData &TranslationUnit::get_function(Value id) {
-    id.check_is(Value::Kind::function, "unit::get_function: ");
+    id.check_is(Value::Kind::func, "unit::get_function: ");
     return functions[get<Function>(id).function_id];
 }
 
 inline const FunctionData &TranslationUnit::get_function(Value id) const {
-    id.check_is(Value::Kind::function, "unit::get_function: ");
+    id.check_is(Value::Kind::func, "unit::get_function: ");
     return functions[get<Function>(id).function_id];
 }
 
@@ -121,8 +137,7 @@ inline const object_type &TranslationUnit::value_type(Value id) const {
 }
 
 inline object_type TranslationUnit::denoted_type(Value id) const {
-    const object_type &type = value_type(id);
-    return id.is_direct ? type : type.pointee_type(*type_table);
+    return value_type(id);
 }
 
 template <typename ObjT> bool TranslationUnit::value_is(Value id) const {
