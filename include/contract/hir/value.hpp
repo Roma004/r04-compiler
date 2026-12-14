@@ -29,7 +29,9 @@ struct Value {
         return {i, version, Kind::obj};
     }
     static Value cst(unsigned i) { return {i, no_version, Kind::cst}; }
-    static Value tmp(unsigned i) { return {i, no_version, Kind::tmp}; }
+    static Value tmp(unsigned i, uint16_t version = no_version) {
+        return {i, version, Kind::tmp};
+    }
     static Value fn(unsigned i) { return {i, no_version, Kind::func}; }
     static Value label(unsigned i) { return {i, no_version, Kind::label}; }
     static Value global(unsigned i) { return {i, no_version, Kind::global}; }
@@ -70,7 +72,9 @@ struct Value {
             if (version == no_version) return "o" + std::to_string(id);
             return "o" + std::to_string(id) + "_" + std::to_string(version);
         case Kind::cst: return "c" + std::to_string(id);
-        case Kind::tmp: return "t" + std::to_string(id);
+        case Kind::tmp:
+            if (version == no_version) return "t" + std::to_string(id);
+            return "t" + std::to_string(id) + "_" + std::to_string(version);
         case Kind::func: return "f" + std::to_string(id);
         case Kind::label: return "L" + std::to_string(id);
         case Kind::global: return "g" + std::to_string(id);

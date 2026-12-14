@@ -35,6 +35,8 @@ struct parse_args_context {
     std::string hir;
     std::string mir;
     std::string hir_cfg;
+    std::string hir_ssa;
+    std::string hir_ssa_cfg;
 
     std::vector<std::string> include_dirs;
 
@@ -46,6 +48,7 @@ struct parse_args_context {
                      "[-o <target file>] [-I <include dir>]... "
                      "[--dump-syntax-ast <file>] [--dump-semantic-ast <file>] "
                      "[--dump-hir-cfg <file>] "
+                     "[--dump-hir-ssa <file>] [--dump-hir-ssa-cfg <file>] "
                      "[--dump-hir <file>] [--dump-mir <file>] <filename>"
                   << std::endl;
     }
@@ -88,6 +91,10 @@ struct parse_args_context {
                 mir = take_argument(argc, argv, i, arg);
             } else if (arg == "--dump-hir-cfg") {
                 hir_cfg = take_argument(argc, argv, i, arg);
+            } else if (arg == "--dump-hir-ssa") {
+                hir_ssa = take_argument(argc, argv, i, arg);
+            } else if (arg == "--dump-hir-ssa-cfg") {
+                hir_ssa_cfg = take_argument(argc, argv, i, arg);
             } else if (arg == "-o" || arg == "--output") {
                 if (i + 1 >= argc) {
                     std::cerr << "missing argument for " << arg << std::endl;
@@ -257,6 +264,11 @@ int do_compile(Stage stage, parse_args_context &parse_ctx) {
     auto hir_unit = contract::make_hir(*ast);
     if (!hir_unit) return 1;
     if (parse_ctx.optimize) contract::optimize_hir(*hir_unit);
+    contract::transform_ssa(*hir_unit);
+    if (!parse_ctx.hir_ssa.empty()) write_hir(*hir_unit, parse_ctx.hir_ssa);
+    if (!parse_ctx.hir_ssa_cfg.empty())
+        write_hir_cfg(*hir_unit, parse_ctx.hir_ssa_cfg);
+    contract::destroy_ssa(*hir_unit);
     if (!parse_ctx.hir.empty()) write_hir(*hir_unit, parse_ctx.hir);
     if (!parse_ctx.hir_cfg.empty()) write_hir_cfg(*hir_unit, parse_ctx.hir_cfg);
 

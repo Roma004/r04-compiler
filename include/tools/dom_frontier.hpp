@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -90,6 +91,22 @@ template <NodeCtx node_data, EdgeCtx edge_data> class DominatiorFrontier {
         return get(node);
     }
 
+    /**
+     * @brief Returns the children of the node in the dominator tree
+     *
+     * If the node is absent from the table, an empty list is returned.
+     */
+    const frontier_t &get_children(node_iter node) const noexcept;
+    const frontier_t &get_children(const_node_iter node) const noexcept;
+
+    /**
+     * @brief Returns the immediate dominator of the node
+     *
+     * Returns std::nullopt for the start node and for nodes that do not
+     * participate in the calculation.
+     */
+    std::optional<node_iter> get_idom(node_iter node) const noexcept;
+
   private:
     static node_data *key_of(node_iter node) noexcept {
         return &node->get_data();
@@ -106,6 +123,8 @@ template <NodeCtx node_data, EdgeCtx edge_data> class DominatiorFrontier {
 
     graph_t &graph;
     std::unordered_map<node_data *, frontier_t> table;
+    std::unordered_map<node_data *, frontier_t> children_table;
+    std::unordered_map<node_data *, node_iter> idom_table;
 };
 
 #define DOM_FRONTIER_TEMPLATE template <NodeCtx node_data, EdgeCtx edge_data>
@@ -115,7 +134,11 @@ DOM_FRONTIER_TEMPLATE
 DOM_FRONTIER::DominatiorFrontier(graph_t &graph) noexcept : graph(graph) {}
 
 DOM_FRONTIER_TEMPLATE
-void DOM_FRONTIER::clear() noexcept { table.clear(); }
+void DOM_FRONTIER::clear() noexcept {
+    table.clear();
+    children_table.clear();
+    idom_table.clear();
+}
 
 DOM_FRONTIER_TEMPLATE
 void DOM_FRONTIER::clear(node_iter start, node_iter end) {
@@ -141,8 +164,12 @@ void DOM_FRONTIER::clear(node_iter start, node_iter end) {
         }
     );
 
-    for (node_data *key : from_start)
-        if (to_end.find(key) != to_end.end()) table.erase(key);
+    for (node_data *key : from_start) {
+        if (to_end.find(key) == to_end.end()) continue;
+        table.erase(key);
+        children_table.erase(key);
+        idom_table.erase(key);
+    }
 }
 
 DOM_FRONTIER_TEMPLATE
@@ -158,6 +185,30 @@ const typename DOM_FRONTIER::frontier_t &
 DOM_FRONTIER::get(const_node_iter node) const noexcept {
     auto it = table.find(key_of(node));
     if (it == table.end()) return empty_frontier();
+    return it->second;
+}
+
+DOM_FRONTIER_TEMPLATE
+const typename DOM_FRONTIER::frontier_t &
+DOM_FRONTIER::get_children(node_iter node) const noexcept {
+    auto it = children_table.find(key_of(node));
+    if (it == children_table.end()) return empty_frontier();
+    return it->second;
+}
+
+DOM_FRONTIER_TEMPLATE
+const typename DOM_FRONTIER::frontier_t &
+DOM_FRONTIER::get_children(const_node_iter node) const noexcept {
+    auto it = children_table.find(key_of(node));
+    if (it == children_table.end()) return empty_frontier();
+    return it->second;
+}
+
+DOM_FRONTIER_TEMPLATE
+std::optional<typename DOM_FRONTIER::node_iter>
+DOM_FRONTIER::get_idom(node_iter node) const noexcept {
+    auto it = idom_table.find(key_of(node));
+    if (it == idom_table.end()) return std::nullopt;
     return it->second;
 }
 
@@ -262,6 +313,45 @@ void DOM_FRONTIER::rebuild(node_iter start, node_iter end) {
                 changed = true;
             }
         }
+    }
+
+    auto bits_count = [](const bits_t &bits) noexcept {
+        size_t count = 0;
+        for (uint64_t word : bits)
+            count += static_cast<size_t>(__builtin_popcountll(word));
+        return count;
+    };
+
+    // Immediate dominators and the dominator tree.
+    std::vector<int> idom(n, -1);
+    for (size_t i = 1; i < n; ++i) {
+        int best = -1;
+        size_t best_count = 0;
+        for (size_t j = 0; j < n; ++j) {
+            if (j == i || !test_bit(dom[i], j)) continue;
+            const size_t count = bits_count(dom[j]);
+            if (best == -1 || count > best_count) {
+                best = static_cast<int>(j);
+                best_count = count;
+            }
+        }
+        idom[i] = best;
+    }
+
+    std::vector<frontier_t> children(n);
+    idom_table.reserve(n);
+    children_table.reserve(n);
+
+    for (size_t i = 1; i < n; ++i) {
+        if (idom[i] < 0) continue;
+        const size_t parent = static_cast<size_t>(idom[i]);
+        children[parent].push_back(nodes[i]);
+        idom_table.emplace(key_of(nodes[i]), nodes[parent]);
+    }
+
+    for (size_t i = 0; i < n; ++i) {
+        if (!children[i].empty())
+            children_table.emplace(key_of(nodes[i]), std::move(children[i]));
     }
 
     // Dominance frontier:

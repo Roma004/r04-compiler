@@ -20,4 +20,7 @@ make_mir(const hir::TranslationUnit &unit);
 
 void optimize_hir(hir::TranslationUnit &unit);
 
+void transform_ssa(hir::TranslationUnit &unit);
+void destroy_ssa(hir::TranslationUnit &unit);
+
 }; // namespace contract
