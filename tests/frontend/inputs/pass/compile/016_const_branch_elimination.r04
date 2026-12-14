@@ -1,0 +1,31 @@
+// Purpose: A branch whose condition is constant becomes a jump to the chosen
+// label, and the dead branch is removed with its objects and constants.
+
+#include("stdlib/printf.r04")
+
+int32_t main() {
+    int32_t flag = 5;
+    if (flag != 0) {
+        printf("flag=true\n", 0uL);
+    } else {
+        int32_t [3] dead_array = [7, 8, 9];
+        int32_t dead = 777 + 888;
+        printf("flag=false\n", 0uL);
+    }
+
+    if (0) {
+        int32_t dead2 = 1234 * 5678;
+        printf("never\n", 0uL);
+    } else {
+        printf("zero=false\n", 0uL);
+    }
+
+    int32_t a = 2;
+    int32_t b = 3;
+    if (a < b) {
+        printf("cmp=true\n", 0uL);
+    } else {
+        printf("cmp=false\n", 0uL);
+    }
+    return 0;
+}

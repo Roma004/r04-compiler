@@ -263,12 +263,20 @@ int do_compile(Stage stage, parse_args_context &parse_ctx) {
     STAGE(HIR);
     auto hir_unit = contract::make_hir(*ast);
     if (!hir_unit) return 1;
-    if (parse_ctx.optimize) contract::optimize_hir(*hir_unit);
+    if (parse_ctx.optimize) { contract::optimize_hir(*hir_unit); }
     contract::transform_ssa(*hir_unit);
+    if (parse_ctx.optimize) {
+        contract::optimize_hir(*hir_unit);
+        // contract::propagate_const_ssa(*hir_unit);
+        // contract::fold_const_branch_ssa(*hir_unit);
+        contract::remove_unreachable_ssa(*hir_unit);
+        contract::strip_const_obj_ssa(*hir_unit);
+    }
     if (!parse_ctx.hir_ssa.empty()) write_hir(*hir_unit, parse_ctx.hir_ssa);
     if (!parse_ctx.hir_ssa_cfg.empty())
         write_hir_cfg(*hir_unit, parse_ctx.hir_ssa_cfg);
     contract::destroy_ssa(*hir_unit);
+    if (parse_ctx.optimize) { contract::optimize_hir(*hir_unit); }
     if (!parse_ctx.hir.empty()) write_hir(*hir_unit, parse_ctx.hir);
     if (!parse_ctx.hir_cfg.empty()) write_hir_cfg(*hir_unit, parse_ctx.hir_cfg);
 

@@ -1,0 +1,44 @@
+// Purpose: Constant propagation and folding through SSA versions, including
+// loop-invariant constants, constant branch conditions and a phi node whose
+// incoming values are equal constants.
+
+#include("stdlib/printf.r04")
+
+int32_t main() {
+    int32_t a = 2 + 3 * 4;      // 14
+    int32_t b = a * 2;          // 28
+    int32_t c = (b - a) / 7;    // 2
+
+    int32_t acc = 0;
+    for (int32_t i = 0; i < 4; i += 1) {
+        acc = acc + c;
+    }
+
+    int32_t pick = 0;
+    if (a == 14) {
+        pick = c + 5;           // 7
+    } else {
+        pick = b - 21;          // 7
+    }
+
+    int32_t [4] arr = [10, 20, 30, 40];
+    int32_t idx = 1 + 1;        // 2
+    int32_t val = arr[idx];     // 30
+
+    int32_t bits = (1 << 5) | 3; // 35
+    int32_t neg = -7 + 10;       // 3
+    int32_t inv = ~0;            // -1
+    int32_t nz = !0 + !1;        // 1
+
+    printf("a=%d\n", (uint64_t)a);
+    printf("b=%d\n", (uint64_t)b);
+    printf("c=%d\n", (uint64_t)c);
+    printf("acc=%d\n", (uint64_t)acc);
+    printf("pick=%d\n", (uint64_t)pick);
+    printf("val=%d\n", (uint64_t)val);
+    printf("bits=%d\n", (uint64_t)bits);
+    printf("neg=%d\n", (uint64_t)neg);
+    printf("inv=%d\n", (uint64_t)inv);
+    printf("nz=%d\n", (uint64_t)nz);
+    return 0;
+}

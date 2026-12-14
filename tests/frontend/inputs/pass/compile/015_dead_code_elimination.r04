@@ -1,0 +1,23 @@
+// Purpose: Dead code elimination drops unused SSA values, materialized
+// objects, local storage and constants, while keeping live computations.
+
+#include("stdlib/printf.r04")
+
+int32_t helper(int32_t unused_param) {
+    int32_t dead_from_param = unused_param * 111;
+    int32_t dead_const = 222 + 333;
+    return 42;
+}
+
+int32_t main() {
+    int32_t dead_local = 12345;
+    int32_t dead_expr = 9999 + 8888;
+    int32_t never_initialized;
+
+    int32_t live = 7;
+    int32_t computed = live * 6;
+    int32_t used = helper(999);
+    printf("computed=%d\n", (uint64_t)computed);
+    printf("used=%d\n", (uint64_t)used);
+    return 0;
+}
