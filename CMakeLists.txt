@@ -173,6 +173,7 @@ add_custom_target(test-compile
     COMMAND python ${COMPILIER_TESTS_SCRIPT}
         --compiler ${COMPILER}
         --mode compile
+        --optimize
         --tests-dir ${PROJECT_SOURCE_DIR}/tests/frontend/inputs
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     COMMENT "run the programs from tests/frontend/inputs/pass/compile"

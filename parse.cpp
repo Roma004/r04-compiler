@@ -16,7 +16,6 @@
 #include "contract/mir/mir.hpp"
 #include "frontend/ast/ast.hpp"
 #include "frontend/parser/context.hpp"
-#include "optimize/generic.hpp"
 #include "tools/macro_template.hpp"
 
 enum class Stage { Syntax, Semantic, HIR, MIR, Target, Complete };
@@ -37,19 +36,38 @@ struct parse_args_context {
     std::string hir_cfg;
     std::string hir_ssa;
     std::string hir_ssa_cfg;
+    std::string optimize_cfg;
 
     std::vector<std::string> include_dirs;
 
     bool optimize = false;
 
+    parse_args_context() {
+        auto read_env = [](const char *name) -> std::string {
+            const char *value = std::getenv(name);
+            return value == nullptr ? std::string{} : std::string{value};
+        };
+
+        syntax_ast = read_env("R04_DUMP_SYNTAX_AST");
+        semantic_ast = read_env("R04_DUMP_SEMANTIC_AST");
+        hir = read_env("R04_DUMP_HIR");
+        mir = read_env("R04_DUMP_MIR");
+        hir_cfg = read_env("R04_DUMP_HIR_CFG");
+        hir_ssa = read_env("R04_DUMP_HIR_SSA");
+        hir_ssa_cfg = read_env("R04_DUMP_HIR_SSA_CFG");
+        optimize_cfg = read_env("R04_DUMP_OPT_CFG");
+    }
+
     void print_usage(std::string_view prog) {
         std::cout << "usage: " << prog
                   << " [--syntax|--semantic|--hir|--mir|--target] "
                      "[-o <target file>] [-I <include dir>]... "
-                     "[--dump-syntax-ast <file>] [--dump-semantic-ast <file>] "
-                     "[--dump-hir-cfg <file>] "
-                     "[--dump-hir-ssa <file>] [--dump-hir-ssa-cfg <file>] "
-                     "[--dump-hir <file>] [--dump-mir <file>] <filename>"
+                     "[--optimize] <filename>\n"
+                  << "debug dumps are configured by environment variables: "
+                     "R04_DUMP_SYNTAX_AST, R04_DUMP_SEMANTIC_AST, "
+                     "R04_DUMP_HIR, R04_DUMP_MIR, R04_DUMP_HIR_CFG, "
+                     "R04_DUMP_HIR_SSA, R04_DUMP_HIR_SSA_CFG, "
+                     "R04_DUMP_OPT_CFG"
                   << std::endl;
     }
 
@@ -81,20 +99,6 @@ struct parse_args_context {
                 stage = Stage::Target;
             } else if (arg == "--optimize") {
                 optimize = true;
-            } else if (arg == "--dump-syntax-ast") {
-                syntax_ast = take_argument(argc, argv, i, arg);
-            } else if (arg == "--dump-semantic-ast") {
-                semantic_ast = take_argument(argc, argv, i, arg);
-            } else if (arg == "--dump-hir") {
-                hir = take_argument(argc, argv, i, arg);
-            } else if (arg == "--dump-mir") {
-                mir = take_argument(argc, argv, i, arg);
-            } else if (arg == "--dump-hir-cfg") {
-                hir_cfg = take_argument(argc, argv, i, arg);
-            } else if (arg == "--dump-hir-ssa") {
-                hir_ssa = take_argument(argc, argv, i, arg);
-            } else if (arg == "--dump-hir-ssa-cfg") {
-                hir_ssa_cfg = take_argument(argc, argv, i, arg);
             } else if (arg == "-o" || arg == "--output") {
                 if (i + 1 >= argc) {
                     std::cerr << "missing argument for " << arg << std::endl;
@@ -164,11 +168,7 @@ void write_hir_cfg(
     auto cfg = unit.make_cfg();
     auto dot = cfg->make_dot();
     for (auto &fn : unit.functions) {
-        auto &cfg_fn = cfg->get_function(fn.get_id());
-        contract::hir::Diff diff;
-        optimize::generic::remove_unreachable(cfg_fn, diff);
-        optimize::generic::strip_labels(cfg_fn, diff);
-        cfg_fn.make_subgraph(dot, diff);
+        cfg->get_function(fn.get_id()).make_subgraph(dot);
     }
     dot.output(fout);
     fout.close();
@@ -263,21 +263,22 @@ int do_compile(Stage stage, parse_args_context &parse_ctx) {
     STAGE(HIR);
     auto hir_unit = contract::make_hir(*ast);
     if (!hir_unit) return 1;
-    if (parse_ctx.optimize) { contract::optimize_hir(*hir_unit); }
+
+    const contract::hir::OptimizeOptions optimize_options{
+        .dump_cfg = parse_ctx.optimize_cfg,
+    };
+    if (parse_ctx.optimize) contract::optimize_hir(*hir_unit, optimize_options);
     contract::transform_ssa(*hir_unit);
     if (parse_ctx.optimize) {
-        contract::optimize_hir(*hir_unit);
-        contract::hoist_loop_invariants(*hir_unit);
-        // contract::propagate_const_ssa(*hir_unit);
-        // contract::fold_const_branch_ssa(*hir_unit);
-        contract::remove_unreachable_ssa(*hir_unit);
-        contract::strip_const_obj_ssa(*hir_unit);
+        contract::optimize_hir(*hir_unit, optimize_options);
+        contract::optimize_hir_ssa(*hir_unit, optimize_options);
     }
     if (!parse_ctx.hir_ssa.empty()) write_hir(*hir_unit, parse_ctx.hir_ssa);
     if (!parse_ctx.hir_ssa_cfg.empty())
         write_hir_cfg(*hir_unit, parse_ctx.hir_ssa_cfg);
     contract::destroy_ssa(*hir_unit);
-    if (parse_ctx.optimize) { contract::optimize_hir(*hir_unit); }
+
+    if (parse_ctx.optimize) contract::optimize_hir(*hir_unit, optimize_options);
     if (!parse_ctx.hir.empty()) write_hir(*hir_unit, parse_ctx.hir);
     if (!parse_ctx.hir_cfg.empty()) write_hir_cfg(*hir_unit, parse_ctx.hir_cfg);
 

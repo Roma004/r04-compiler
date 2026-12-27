@@ -160,6 +160,11 @@ def build_arg_parser():
         default=os.path.join(PROJECT_ROOT, "lib", "r04", "include"),
         help="include directory of the r04 standard library",
     )
+    parser.add_argument(
+        "--optimize",
+        action="store_true",
+        help="wether to use optimizations",
+    )
     return parser
 
 
@@ -398,6 +403,7 @@ def program_test(compiler, source, options, timeout):
                         "--target",
                         "-I",
                         options["r04_include"],
+                        "--optimize" if options["optimize"] else "", 
                         source,
                         "-o",
                         target,
@@ -608,6 +614,7 @@ def main(argv=None):
             os.path.expanduser(args.vm_linker_script)
         ),
         "r04_include": os.path.abspath(os.path.expanduser(args.r04_include)),
+        "optimize": args.optimize,
     }
 
     pattern = None
@@ -686,6 +693,7 @@ def main(argv=None):
     )
     print("Compiler: {}".format(compiler))
     print("Mode: {}".format(args.mode))
+    print("Optimizations: {}".format("on" if args.optimize else "off"))
 
     if counts["FAIL"] or counts["TIMEOUT"] or counts["CRASH"]:
         return EXIT_TEST_FAILURE

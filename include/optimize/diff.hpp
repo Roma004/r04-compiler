@@ -71,7 +71,9 @@ class Diff {
     void replace_op(unsigned pos, OpT &&op);
     void insert_op(unsigned pos, OpT &&op);
 
-    constexpr bool empty() { return diff.empty(); }
+    constexpr bool empty() const noexcept { return diff.empty(); }
+
+    void clear() noexcept { diff.clear(); }
 
     // Apply the accumulated updates to the instruction sequence of the
     // function. The function must provide a mutable `get_ops()` returning the

@@ -112,7 +112,7 @@ class SsaBuilder {
     };
 
     static bool is_block(node nd) {
-        return nd->get_data().kind == optimize::cfg::NodeKind::Block;
+        return nd->get_data().kind == ::optimize::cfg::NodeKind::Block;
     }
 
     // Variables reachable through pointers are left in memory form: SSA is
