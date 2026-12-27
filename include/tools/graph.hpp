@@ -42,7 +42,12 @@ namespace graph {
 
 constexpr static const size_t nodes_block_size = 64;
 
-enum InspectType { DFS, BFS };
+enum InspectType {
+    DFS,      ///< depth first, inspect the edge before the discovered node
+    BFS,      ///< breadth first
+    DFS_POST, ///< depth first, inspect the discovered node before its own
+              ///< incoming edges
+};
 enum InspectDirection { FORWARD, BACKWARD };
 
 GRAPH_TEMPLATE struct node_t;
@@ -152,9 +157,15 @@ class orgraph_t {
      * A way to iterate over the graph nodes in BFS or DFS order by either
      * forward or backward node connections.
      *
-     * @tparam type  type of traverse: (`graph::DFS`, `graph::BFS`)
+     * @tparam type  type of traverse: (`graph::DFS`, `graph::BFS`,
+     *               `graph::DFS_POST`)
      * @tparam dir   direction of the traverse:
      *               (`graph::FORWARD`, `graph::BACKWARD`)
+     *
+     * `graph::DFS_POST` differs from `graph::DFS` only in the order the edge,
+     * that discovers a node, is handled in: `graph::DFS` reports such edge
+     * right away, while `graph::DFS_POST` reports it only after every edge of
+     * the discovered node was reported.
      *
      * @param start   iterator to the node, whic his start of traverse
      * @param handle  element handling function
@@ -171,6 +182,15 @@ class orgraph_t {
      * It means:
      * - if dir == FORWARD,  node1 == edge->source(), node2 = edge->target()
      * - if dir == BACKWARD, node1 == edge->taRGET(), node2 = edge->source()
+     *
+     * It also means:
+     * - if type == DFS,      node1 is handled before any edge of node2
+     * - if type == DFS_POST, node1 is handled only after every edge of node2
+     *                        was handled
+     *
+     * In `graph::DFS_POST` the edge, that discovered node2, is reported when
+     * node2 is handled already, but it still reports `is_visited == false`,
+     * since the edge discovered the node
      *
      * Handler returns status: wether to continue traverse (false => stop)
      */
@@ -564,45 +584,103 @@ void GRAPH::traverse(
     node_iter start,
     std::function<bool(node_iter, edge_iter, node_iter, bool)> handle
 ) {
-    std::set<graph::GRAPH_NODE *> visited;
-    std::deque<node_iter> seq;
+    // `graph::BFS` and the depth first types differ in the end of the queue
+    // the newly discovered nodes are pushed to
+    constexpr bool is_bfs = (type == graph::BFS);
+    // `graph::DFS_POST` reports an edge, that discovers a node, only after
+    // every edge of the discovered node was reported, so the edge is kept in
+    // the queue along with the node it leads to
+    constexpr bool is_post = (type == graph::DFS_POST);
 
-    auto insert = [&visited, &seq](node_iter it) {
+    std::set<graph::GRAPH_NODE *> visited;
+
+    // an entry of the queue is a node to handle along with the edge, that led
+    // to it, and the number of its edges, that were handled already: the node
+    // might be taken out of the queue several times, when the traverse dives
+    // into the nodes its edges lead to. The edge is empty only for the node,
+    // the traverse starts from: such node is reached through no edge, so
+    // there is nothing to report for it
+    struct seq_item {
+        node_iter node;
+        edge_iter edge;
+        size_t handled = 0;
+
+        bool has_edge() const noexcept { return !(edge == edge_iter{}); }
+    };
+
+    std::deque<seq_item> seq;
+
+    // queue `it` for handling. `from` is the edge, that led to `it`
+    auto insert = [&visited, &seq](node_iter it, edge_iter from = edge_iter{}) {
         auto *ptr = &*it;
         if (visited.find(ptr) != visited.end()) return false;
         visited.insert(ptr);
-        if constexpr (type == graph::BFS) {
-            seq.push_back(it);
+        if constexpr (is_bfs) {
+            seq.push_back(seq_item{it, from, 0});
         } else {
-            seq.push_front(it);
+            seq.push_front(seq_item{it, from, 0});
         }
         return true;
     };
 
+    // the node the traverse starts from is reached through no edge
     insert(start);
 
     while (!seq.empty()) {
-        auto node = seq.front();
+        // the item is copied, since the queue grows while the edges of the
+        // node are handled, which invalidates the reference to the front one
+        seq_item item = seq.front();
         seq.pop_front();
 
+        auto node = item.node;
         const typename graph::node_t<GRAPH_ARGS>::edges_list_t *edges = nullptr;
         if constexpr (dir == graph::FORWARD) {
             edges = &node->forward_edges();
         } else {
             edges = &node->backward_edges();
         }
-        for (auto e : *edges) {
-            bool stop_traverse = false;
-            if constexpr (dir == graph::FORWARD) {
-                bool is_visited = !insert(e->target());
-                stop_traverse =
-                    !handle(e->source(), e, e->target(), is_visited);
+
+        bool interrupted = false;
+        for (; item.handled < edges->size(); ++item.handled) {
+            auto e = (*edges)[item.handled];
+            auto other = (dir == graph::FORWARD) ? e->target() : e->source();
+            if (!visited.count(&*other)) {
+                // in `graph::DFS` the edge is reported right away, before
+                // anything is done with the newly discovered node; in
+                // `graph::DFS_POST` the current node is put back into the
+                // queue and the new one is handled first, so the edge is
+                // reported only after every edge of the new node
+                if constexpr (!is_post) {
+                    insert(other, e);
+                    if (!handle(node, e, other, false)) return;
+                } else {
+                    // the node continues from the next edge as soon as the
+                    // newly discovered one is handled, so it is queued first
+                    ++item.handled;
+                    seq.push_front(item);
+                    insert(other, e);
+                    interrupted = true;
+                    break;
+                }
             } else {
-                bool is_visited = !insert(e->source());
-                stop_traverse =
-                    !handle(e->target(), e, e->source(), is_visited);
+                if (!handle(node, e, other, true)) return;
             }
-            if (stop_traverse) return;
+        }
+        if (interrupted) continue;
+
+        // every edge of the node is reported now, so in `graph::DFS_POST` the
+        // edge, that led to this node, is reported as well. The node was
+        // discovered through this edge, so it is reported as not visited
+        if constexpr (is_post) {
+            if (item.has_edge()
+                && !handle(
+                    (dir == graph::FORWARD) ? item.edge->source()
+                                            : item.edge->target(),
+                    item.edge,
+                    item.node,
+                    false
+                ))
+                return;
         }
     }
 }
