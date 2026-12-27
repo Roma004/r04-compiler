@@ -19,6 +19,7 @@ std::unique_ptr<mir::TranslationUnit>
 make_mir(const hir::TranslationUnit &unit);
 
 void optimize_hir(hir::TranslationUnit &unit);
+void hoist_loop_invariants(hir::TranslationUnit &unit);
 void propagate_const_ssa(hir::TranslationUnit &unit);
 void fold_const_branch_ssa(hir::TranslationUnit &unit);
 void remove_unreachable_ssa(hir::TranslationUnit &unit);

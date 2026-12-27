@@ -1,0 +1,17 @@
+// Purpose: loop-invariant code motion lifts an entire invariant chain
+
+#include("stdlib/printf.r04")
+
+int32_t main() {
+    int32_t a = 3;
+    int32_t b = 4;
+    int32_t c = 5;
+    int32_t sum = 0;
+
+    for (int32_t i = 0; i < 6; i += 1) {
+        sum += ((a * b + c) * 2) + (i * 3 + a) + ((a * b) / c);
+    }
+
+    printf("%d\n", (uint64_t)sum);
+    return 0;
+}

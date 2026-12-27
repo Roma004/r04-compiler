@@ -267,6 +267,7 @@ int do_compile(Stage stage, parse_args_context &parse_ctx) {
     contract::transform_ssa(*hir_unit);
     if (parse_ctx.optimize) {
         contract::optimize_hir(*hir_unit);
+        contract::hoist_loop_invariants(*hir_unit);
         // contract::propagate_const_ssa(*hir_unit);
         // contract::fold_const_branch_ssa(*hir_unit);
         contract::remove_unreachable_ssa(*hir_unit);
