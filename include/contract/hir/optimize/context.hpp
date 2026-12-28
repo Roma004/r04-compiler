@@ -39,6 +39,13 @@ struct OptimizeOptions {
     // DOT file for CFG snapshots with pending diff modifications. Supports
     // `{step}`, `{opt}` and `{fn}` placeholders in the file name.
     std::string dump_cfg;
+
+    // Inlining heuristic parameters:
+    // - inline_max_growth (M) bounds both the resulting caller size for
+    //   multi-call callees and the total growth of one caller;
+    // - inline_max_size (N) is the largest callee that may be inlined.
+    std::size_t inline_max_growth = 256;
+    std::size_t inline_max_size = 64;
 };
 
 class OptimizeContext {

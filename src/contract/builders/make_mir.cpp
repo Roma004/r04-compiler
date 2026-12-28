@@ -140,7 +140,6 @@ struct FunctionContext {
     const hir::FunctionData &data;
 
     ValueTable locals;
-    std::unordered_map<hir::Value, mir::Reg> global_regs;
     uint32_t next_reg = 0;
 
     void allocate_objects();
@@ -296,13 +295,12 @@ Place FunctionContext::place(hir::Value val) {
 
     if (unit.hir_unit.value_is<hir::GlobalObject>(val)) {
         if (const auto symbol = unit.global_symbol(val)) {
-            if (auto it = global_regs.find(val); it != global_regs.end())
-                return Place{
-                    mir::Mem{it->second, 0, (uint32_t)unit.denoted_size(val)}
-                };
+            // Materialize the global address at the use site.  Caching it
+            // across the whole function is unsafe when the first use sits in
+            // a conditional block, because later uses are then not dominated
+            // by the address definition.
             const mir::Reg reg = new_reg();
             emit(mops::Assign{reg, mir::Imm::of_symbol(*symbol)});
-            global_regs.emplace(val, reg);
             return Place{mir::Mem{reg, 0, (uint32_t)unit.denoted_size(val)}};
         }
     } else if (auto loc = unit.globals.get_value(val)) {

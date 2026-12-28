@@ -3,6 +3,7 @@
 #include "contract/hir/optimize/algo/compact_content.hpp"
 #include "contract/hir/optimize/algo/fold_const_branch_ssa.hpp"
 #include "contract/hir/optimize/algo/hoist_loop_invariants.hpp"
+#include "contract/hir/optimize/algo/inline.hpp"
 #include "contract/hir/optimize/algo/propagate_const_ssa.hpp"
 #include "contract/hir/optimize/algo/remove_unreachable.hpp"
 #include "contract/hir/optimize/algo/strip_const_obj_ssa.hpp"
@@ -91,39 +92,57 @@ void optimize_hir_ssa(
 ) {
     hir::OptimizeContext ctx(unit, options);
 
-    for (auto &fn : unit.functions) {
-        while (true) {
-            std::vector<OptimizeContext::DS> invalidated;
-            bool changed = false;
+    bool keep_running = true;
+    while (keep_running) {
+        bool changed = false;
 
-            changed |= collect_function_optimization<HoistLoopInvariants>(
-                ctx, fn, "hoist_loop_invariants", invalidated
-            );
-            changed |= collect_function_optimization<PropagateConstSsa>(
-                ctx, fn, "propagate_const_ssa", invalidated
-            );
-            changed |= collect_function_optimization<FoldConstBranchSsa>(
-                ctx, fn, "fold_const_branch_ssa", invalidated
-            );
-            changed |= collect_function_optimization<RemoveUnreachable>(
-                ctx, fn, "remove_unreachable", invalidated
-            );
-            changed |= collect_function_optimization<StripConstObjSsa>(
-                ctx, fn, "strip_const_obj_ssa", invalidated
-            );
+        changed |=
+            run_unit_optimization<InlineFunctions>(ctx, "inline_functions");
 
-            if (!changed) break;
+        for (auto &fn : unit.functions) {
+            while (true) {
+                std::vector<OptimizeContext::DS> invalidated;
+                bool local_changed = false;
 
-            if (!ctx.diff.empty()) {
-                ctx.diff.apply(fn);
-                ctx.diff.clear();
+                local_changed |=
+                    collect_function_optimization<HoistLoopInvariants>(
+                        ctx, fn, "hoist_loop_invariants", invalidated
+                    );
+                local_changed |=
+                    collect_function_optimization<PropagateConstSsa>(
+                        ctx, fn, "propagate_const_ssa", invalidated
+                    );
+                local_changed |=
+                    collect_function_optimization<FoldConstBranchSsa>(
+                        ctx, fn, "fold_const_branch_ssa", invalidated
+                    );
+                local_changed |=
+                    collect_function_optimization<RemoveUnreachable>(
+                        ctx, fn, "remove_unreachable", invalidated
+                    );
+                local_changed |=
+                    collect_function_optimization<StripConstObjSsa>(
+                        ctx, fn, "strip_const_obj_ssa", invalidated
+                    );
+
+                if (!local_changed) break;
+                changed = true;
+
+                if (!ctx.diff.empty()) {
+                    ctx.diff.apply(fn);
+                    ctx.diff.clear();
+                }
+                if (!invalidated.empty())
+                    ctx.invalidate(invalidated.data(), invalidated.size(), &fn);
             }
-            if (!invalidated.empty())
-                ctx.invalidate(invalidated.data(), invalidated.size(), &fn);
         }
-    }
 
-    run_unit_optimization<CompactContent>(ctx, "compact_content");
+        if (changed) {
+            changed |=
+                run_unit_optimization<CompactContent>(ctx, "compact_content");
+        }
+        keep_running = changed;
+    }
 }
 
 }; // namespace contract

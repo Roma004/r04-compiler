@@ -1,8 +1,10 @@
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -41,6 +43,8 @@ struct parse_args_context {
     std::vector<std::string> include_dirs;
 
     bool optimize = false;
+    std::size_t inline_m = 256;
+    std::size_t inline_n = 64;
 
     parse_args_context() {
         auto read_env = [](const char *name) -> std::string {
@@ -58,11 +62,29 @@ struct parse_args_context {
         optimize_cfg = read_env("R04_DUMP_OPT_CFG");
     }
 
+    std::size_t parse_size_argument(const char *text, std::string_view option) {
+        try {
+            std::size_t consumed = 0;
+            const unsigned long long value = std::stoull(text, &consumed);
+            if (consumed == 0 || text[consumed] != '\0')
+                throw std::invalid_argument("trailing characters");
+            if (value > std::numeric_limits<std::size_t>::max())
+                throw std::out_of_range("too large");
+            return static_cast<std::size_t>(value);
+        } catch (const std::exception &) {
+            std::cerr << "invalid numeric argument for " << option << ": "
+                      << text << std::endl;
+            print_usage(option);
+            std::exit(2);
+        }
+    }
+
     void print_usage(std::string_view prog) {
         std::cout << "usage: " << prog
                   << " [--syntax|--semantic|--hir|--mir|--target] "
                      "[-o <target file>] [-I <include dir>]... "
-                     "[--optimize] <filename>\n"
+                     "[--optimize] [--inline-M <growth>] "
+                     "[--inline-N <max callee size>] <filename>\n"
                   << "debug dumps are configured by environment variables: "
                      "R04_DUMP_SYNTAX_AST, R04_DUMP_SEMANTIC_AST, "
                      "R04_DUMP_HIR, R04_DUMP_MIR, R04_DUMP_HIR_CFG, "
@@ -99,6 +121,36 @@ struct parse_args_context {
                 stage = Stage::Target;
             } else if (arg == "--optimize") {
                 optimize = true;
+            } else if (
+                arg == "--inline-M" || arg == "--inline-m" || arg == "-M"
+                || arg == "--M" || arg == "--max-inline-growth"
+                || arg == "--inline-growth"
+            ) {
+                inline_m =
+                    parse_size_argument(take_argument(argc, argv, i, arg), arg);
+            } else if (
+                arg.starts_with("--inline-M=") || arg.starts_with("--inline-m=")
+                || arg.starts_with("--max-inline-growth=")
+            ) {
+                const std::size_t eq = arg.find('=');
+                inline_m = parse_size_argument(
+                    std::string(arg.substr(eq + 1)).c_str(), arg.substr(0, eq)
+                );
+            } else if (
+                arg == "--inline-N" || arg == "--inline-n" || arg == "-N"
+                || arg == "--N" || arg == "--max-inline-size"
+                || arg == "--inline-size"
+            ) {
+                inline_n =
+                    parse_size_argument(take_argument(argc, argv, i, arg), arg);
+            } else if (
+                arg.starts_with("--inline-N=") || arg.starts_with("--inline-n=")
+                || arg.starts_with("--max-inline-size=")
+            ) {
+                const std::size_t eq = arg.find('=');
+                inline_n = parse_size_argument(
+                    std::string(arg.substr(eq + 1)).c_str(), arg.substr(0, eq)
+                );
             } else if (arg == "-o" || arg == "--output") {
                 if (i + 1 >= argc) {
                     std::cerr << "missing argument for " << arg << std::endl;
@@ -266,6 +318,8 @@ int do_compile(Stage stage, parse_args_context &parse_ctx) {
 
     const contract::hir::OptimizeOptions optimize_options{
         .dump_cfg = parse_ctx.optimize_cfg,
+        .inline_max_growth = parse_ctx.inline_m,
+        .inline_max_size = parse_ctx.inline_n,
     };
     if (parse_ctx.optimize) contract::optimize_hir(*hir_unit, optimize_options);
     contract::transform_ssa(*hir_unit);
